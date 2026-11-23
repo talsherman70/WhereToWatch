@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ci:
+    name: Lint, Typecheck, Test, Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+        env:
+          # Provide dummy values so the build doesn't throw on missing env vars
+          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder_anon_key
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+          MOTN_API_KEY: placeholder
+
+  # Production smoke tests are run manually, not in CI.
+  #
+  # Reason: Vercel deployment and GitHub Actions CI both trigger independently
+  # on push to main. There is no built-in synchronization between them, so a
+  # CI smoke job would fire before Vercel finishes deploying.
+  #
+  # To run smoke tests after a deployment:
+  #   $env:PLAYWRIGHT_BASE_URL = $env:NEXT_PUBLIC_APP_URL  # your production URL
+  #   npx playwright test --config=playwright.smoke.config.ts
+  #
+  # See playwright.smoke.config.ts and tests/smoke/production.spec.ts.
