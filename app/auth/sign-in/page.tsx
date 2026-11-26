@@ -70,26 +70,28 @@ export default function SignInPage() {
       }
 
       // Restore saved provider subscriptions so the homepage does not redirect
-      // the returning user to onboarding. Clear stale slugs first.
+      // the returning user to onboarding.
       try {
         const res = await fetch("/api/auth/restore-session");
         if (res.ok) {
           const data = (await res.json()) as { slugs: string[] };
           const slugs = Array.isArray(data.slugs) ? data.slugs : [];
-          // Update React context, cookie, and localStorage atomically.
-          setSelectedSlugs(slugs);
-          if (slugs.length === 0) {
-            // New user or no saved subs: clear any stale cookie from a previous account.
+          if (slugs.length > 0) {
+            // Overwrite cookie + context with the user's saved subscriptions.
+            setSelectedSlugs(slugs);
+            document.cookie = `${GUEST_PROVIDERS_COOKIE}=${serializeGuestProviderCookie(slugs)};path=/;max-age=${GUEST_PROVIDERS_MAX_AGE};SameSite=Lax`;
+          } else {
+            // No saved subscriptions — always clear any existing cookie.
+            // Preserving it would leak a previous user's selection when two
+            // accounts share the same browser (account-switching safety).
+            // The home page will redirect to /onboarding; ProviderSelector
+            // saves the new selection to the DB for future sign-ins.
             document.cookie = `${GUEST_PROVIDERS_COOKIE}=;path=/;max-age=0;SameSite=Lax`;
             localStorage.removeItem(GUEST_PROVIDERS_COOKIE);
-          } else {
-            // Ensure the cookie value is correctly set (setSelectedSlugs does this,
-            // but set it explicitly with the right max-age too).
-            document.cookie = `${GUEST_PROVIDERS_COOKIE}=${serializeGuestProviderCookie(slugs)};path=/;max-age=${GUEST_PROVIDERS_MAX_AGE};SameSite=Lax`;
           }
         }
       } catch {
-        // Non-fatal: user goes to onboarding and can re-select.
+        // Non-fatal: preserve existing cookie and proceed to home page.
       }
 
       // Hard redirect so the server re-reads the updated session and cookie.

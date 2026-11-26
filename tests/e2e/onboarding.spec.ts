@@ -211,15 +211,16 @@ test.describe("Browse after onboarding", () => {
     await expect(page.getByText("Stranger Things")).not.toBeVisible();
   });
 
-  test("search bar appears immediately after onboarding without page refresh", async ({
+  test("search bar appears after onboarding confirmation", async ({
     page,
     context,
   }) => {
-    // Regression test: AppHeader was a server component receiving selectedSlugs as a
-    // prop from RootLayout. Shared layouts are not re-rendered during client-side
-    // navigation, so the prop stayed stale (empty) after router.push("/") in
-    // ProviderSelector. The fix converts AppHeader to a client component that reads
-    // selectedSlugs from ProviderContext, which is updated synchronously before push().
+    // Regression test: ProviderSelector calls window.location.href = "/" after
+    // setting the sd_providers cookie via setSelectedSlugs. The full browser
+    // navigation causes the server to re-read the cookie and render the home
+    // page (not /onboarding), and AppHeaderNav reads selectedSlugs from
+    // ProviderContext (initialized from the SSR-passed initialSlugs) to show
+    // the search bar.
 
     await context.clearCookies();
 
@@ -262,13 +263,12 @@ test.describe("Browse after onboarding", () => {
     await expect(confirmBtn).toBeEnabled();
     await confirmBtn.click();
 
-    // After client-side navigation to "/", the search bar must be visible
-    // WITHOUT any page reload — this is the regression being guarded.
-    // AppHeader reads selectedSlugs from ProviderContext (updated by setSelectedSlugs
-    // in handleConfirm before router.push), so it re-renders reactively.
+    // After window.location.href = "/" the browser reloads "/" with the cookie set.
+    // The server renders the browse page (not /onboarding) and the search bar is
+    // visible once the client hydrates and ProviderContext reads initialSlugs.
     await expect(page).not.toHaveURL(/\/onboarding/);
     await expect(
-      page.getByRole("searchbox", { name: /search titles/i }),
-    ).toBeVisible({ timeout: 5000 });
+      page.getByRole("searchbox", { name: /search movies and series/i }),
+    ).toBeVisible({ timeout: 10000 });
   });
 });

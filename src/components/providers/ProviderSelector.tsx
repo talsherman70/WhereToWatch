@@ -8,8 +8,8 @@
  */
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { useProviders } from "../../context/providers-context";
+import { createSupabaseBrowserClient } from "../../lib/supabase/client";
 
 export interface ProviderOption {
   id: string;
@@ -62,8 +62,8 @@ export function ProviderSelector({
   redirectTo = "/",
 }: Props) {
   const { setSelectedSlugs } = useProviders();
-  const router = useRouter();
   const [selected, setSelected] = useState<Set<string>>(new Set(preSelectedSlugs));
+  const [saving, setSaving] = useState(false);
 
   function toggle(slug: string) {
     setSelected((prev) => {
@@ -74,10 +74,44 @@ export function ProviderSelector({
     });
   }
 
-  function handleConfirm() {
+  async function handleConfirm() {
     if (selected.size === 0) return;
-    setSelectedSlugs(Array.from(selected));
-    router.push(redirectTo);
+    setSaving(true);
+    const slugs = Array.from(selected);
+
+    // Persist to cookie + localStorage so the SSR home page sees the selection.
+    setSelectedSlugs(slugs);
+
+    // If the user is authenticated, also save subscriptions to the database so
+    // that restore-session can hydrate the cookie on future sign-ins. Without
+    // this, every sign-in clears the selection because getUserSubscriptions()
+    // returns [] — the selection was never persisted beyond the browser.
+    try {
+      const supabase = createSupabaseBrowserClient();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const res = await fetch("/api/me/subscriptions", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerSlugs: slugs }),
+        });
+        if (!res.ok) {
+          // Log the failure so it surfaces in monitoring. Non-fatal: the cookie
+          // is already set so the user can browse. Without DB persistence, sign-in
+          // from a new device will redirect to onboarding again.
+          console.warn("[ProviderSelector] subscription sync failed", res.status);
+        }
+      }
+    } catch {
+      // Network error — non-fatal for the same reason as above.
+      console.warn("[ProviderSelector] subscription sync error (network)");
+    }
+
+    // Hard navigation so the server-rendered home page reads the freshly-written
+    // sd_providers cookie. router.push() can serve a stale RSC cache entry for
+    // "/" that was prefetched without the cookie, looping back to /onboarding.
+    // window.location.href forces a full browser request (same pattern as sign-in).
+    window.location.href = redirectTo;
   }
 
   return (
@@ -122,18 +156,20 @@ export function ProviderSelector({
       <div className="mt-8 flex flex-col items-center gap-3">
         <button
           type="button"
-          disabled={selected.size === 0}
-          onClick={handleConfirm}
+          disabled={selected.size === 0 || saving}
+          onClick={() => void handleConfirm()}
           className={[
             "w-full max-w-xs rounded-lg px-6 py-3 text-sm font-semibold transition-colors",
-            selected.size > 0
+            selected.size > 0 && !saving
               ? "bg-blue-600 text-white hover:bg-blue-500"
               : "cursor-not-allowed bg-gray-700 text-gray-500",
           ].join(" ")}
         >
-          {selected.size === 0
-            ? "Select at least one service"
-            : `Browse ${selected.size === providers.length ? "all" : selected.size} service${selected.size !== 1 ? "s" : ""}`}
+          {saving
+            ? "Saving…"
+            : selected.size === 0
+              ? "Select at least one service"
+              : `Browse ${selected.size === providers.length ? "all" : selected.size} service${selected.size !== 1 ? "s" : ""}`}
         </button>
         <p className="text-xs text-gray-500">
           Your selection is saved locally. No account required.

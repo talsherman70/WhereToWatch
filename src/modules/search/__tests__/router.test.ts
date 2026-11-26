@@ -159,3 +159,182 @@ describe("detectQueryRoute", () => {
     expect(detectQueryRoute("סרט אימה מפחיד")).toBe("LEXICAL");
   });
 });
+
+// ── Regression tests: genre noun + content-type routing (production bug fix) ──
+//
+// Before this fix, short genre queries like "comedy movie" (< 5 words, no mood
+// words) were routed LEXICAL. ILIKE '%comedy movie%' finds no titles, so users
+// saw empty results even when matching content exists. The fix adds:
+//   1. Genre nouns ("comedy", "action", "drama", …) to MOOD_AND_THEME_WORDS
+//   2. CONTENT_TYPE_PATTERN (/movies?|series|shows?|films?|episodes?/) check
+//      so queries containing these words route HYBRID even without signal words.
+
+describe("hasSemanticSignals — genre noun and content-type regression", () => {
+  test("'comedy' (genre noun) is a semantic signal", () => {
+    expect(hasSemanticSignals("comedy")).toBe(true);
+  });
+
+  test("'action' (genre noun) is a semantic signal", () => {
+    expect(hasSemanticSignals("action")).toBe(true);
+  });
+
+  test("'horror' (genre noun) is a semantic signal", () => {
+    expect(hasSemanticSignals("horror")).toBe(true);
+  });
+
+  test("'thriller' (genre noun) is a semantic signal", () => {
+    expect(hasSemanticSignals("thriller")).toBe(true);
+  });
+
+  test("'drama' (genre noun) is a semantic signal", () => {
+    expect(hasSemanticSignals("drama")).toBe(true);
+  });
+
+  test("'detective' is a semantic signal", () => {
+    expect(hasSemanticSignals("detective")).toBe(true);
+  });
+
+  test("'anime' is a semantic signal", () => {
+    expect(hasSemanticSignals("anime")).toBe(true);
+  });
+
+  // Content-type pattern checks
+  test("'movie' triggers content-type signal", () => {
+    expect(hasSemanticSignals("movie")).toBe(true);
+  });
+
+  test("'movies' triggers content-type signal", () => {
+    expect(hasSemanticSignals("movies")).toBe(true);
+  });
+
+  test("'series' triggers content-type signal", () => {
+    expect(hasSemanticSignals("series")).toBe(true);
+  });
+
+  test("'show' triggers content-type signal", () => {
+    expect(hasSemanticSignals("show")).toBe(true);
+  });
+
+  test("'shows' triggers content-type signal", () => {
+    expect(hasSemanticSignals("shows")).toBe(true);
+  });
+
+  test("'film' triggers content-type signal", () => {
+    expect(hasSemanticSignals("film")).toBe(true);
+  });
+
+  test("'films' triggers content-type signal", () => {
+    expect(hasSemanticSignals("films")).toBe(true);
+  });
+
+  // Combined: the queries that failed in production
+  test("'comedy movie' → has semantic signals (genre + content-type)", () => {
+    expect(hasSemanticSignals("comedy movie")).toBe(true);
+  });
+
+  test("'action movies' → has semantic signals", () => {
+    expect(hasSemanticSignals("action movies")).toBe(true);
+  });
+
+  test("'detective series' → has semantic signals", () => {
+    expect(hasSemanticSignals("detective series")).toBe(true);
+  });
+
+  test("'sci-fi movies from the 2010s' → has semantic signals (sci-fi + movies)", () => {
+    expect(hasSemanticSignals("sci-fi movies from the 2010s")).toBe(true);
+  });
+});
+
+describe("detectQueryRoute — genre noun and content-type regression", () => {
+  const originalEnv = process.env;
+
+  beforeEach(() => {
+    process.env = { ...originalEnv, OPENAI_API_KEY: "sk-test-key" };
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+  });
+
+  // These are the exact queries that failed before the fix.
+  test("'comedy movie' → HYBRID (was LEXICAL before fix)", () => {
+    expect(detectQueryRoute("comedy movie")).toBe("HYBRID");
+  });
+
+  test("'action movies' → HYBRID", () => {
+    expect(detectQueryRoute("action movies")).toBe("HYBRID");
+  });
+
+  test("'funny movies' → HYBRID ('funny' is a signal word)", () => {
+    expect(detectQueryRoute("funny movies")).toBe("HYBRID");
+  });
+
+  test("'romantic comedy' → HYBRID ('romantic' + 'comedy' are signal words)", () => {
+    expect(detectQueryRoute("romantic comedy")).toBe("HYBRID");
+  });
+
+  test("'psychological thriller' → HYBRID ('psychological' is a signal word)", () => {
+    expect(detectQueryRoute("psychological thriller")).toBe("HYBRID");
+  });
+
+  test("'detective series' → HYBRID ('detective' is a signal word)", () => {
+    expect(detectQueryRoute("detective series")).toBe("HYBRID");
+  });
+
+  test("'sci-fi movies from the 2010s' → HYBRID", () => {
+    expect(detectQueryRoute("sci-fi movies from the 2010s")).toBe("HYBRID");
+  });
+
+  test("'movies about time travel' → HYBRID (content-type + 'about' pattern)", () => {
+    expect(detectQueryRoute("movies about time travel")).toBe("HYBRID");
+  });
+
+  test("'horror show' → HYBRID ('horror' is a signal word)", () => {
+    expect(detectQueryRoute("horror show")).toBe("HYBRID");
+  });
+
+  test("'zombie series' → HYBRID ('zombie' is a signal word)", () => {
+    expect(detectQueryRoute("zombie series")).toBe("HYBRID");
+  });
+
+  // Exact title lookups must remain LEXICAL (no regression on title search)
+  test("'Inception' → LEXICAL (single title, no signals)", () => {
+    expect(detectQueryRoute("Inception")).toBe("LEXICAL");
+  });
+
+  test("'Breaking Bad' → LEXICAL (title, no signals)", () => {
+    expect(detectQueryRoute("Breaking Bad")).toBe("LEXICAL");
+  });
+
+  test("'The Crown' → LEXICAL (title, no signals)", () => {
+    expect(detectQueryRoute("The Crown")).toBe("LEXICAL");
+  });
+
+  test("'Squid Game' → LEXICAL (title, no signals)", () => {
+    expect(detectQueryRoute("Squid Game")).toBe("LEXICAL");
+  });
+
+  test("'Pulp Fiction' → LEXICAL (2 words, no genre signals)", () => {
+    expect(detectQueryRoute("Pulp Fiction")).toBe("LEXICAL");
+  });
+
+  // Titles that contain genre/content-type words route HYBRID.
+  // applyExactBoost ensures exact lexical matches still rank first — these
+  // titles are found by the lexical leg of hybrid search and boosted to Infinity.
+  // Routing HYBRID does not break exact title search; it only costs one embedding call.
+  test("'The Truman Show' → HYBRID ('show' is a content-type word)", () => {
+    // Consequence: found via lexical ILIKE, boosted to rank 1 by applyExactBoost.
+    expect(detectQueryRoute("The Truman Show")).toBe("HYBRID");
+  });
+
+  test("'Scary Movie' → HYBRID ('movie' is a content-type word)", () => {
+    // 'scary' is not in MOOD_AND_THEME_WORDS; 'movie' triggers CONTENT_TYPE_PATTERN.
+    // applyExactBoost guarantees exact match ranks first regardless.
+    expect(detectQueryRoute("Scary Movie")).toBe("HYBRID");
+  });
+
+  test("'American Horror Story' → HYBRID ('horror' is a genre signal word)", () => {
+    // Found via lexical ILIKE on 'american horror story'; boosted to rank 1.
+    expect(detectQueryRoute("American Horror Story")).toBe("HYBRID");
+  });
+});
