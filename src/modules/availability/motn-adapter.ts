@@ -174,6 +174,36 @@ export class MovieOfTheNightAdapter implements AvailabilityAdapter {
     }
   }
 
+  /**
+   * Fetches full title metadata AND availability observations for a single title.
+   * Returns null when the title is not found (404).
+   *
+   * Used by the incremental refresh worker when processing ADDED change events
+   * for titles not yet in our database — allows full metadata ingestion without
+   * a separate catalog enumeration pass.
+   *
+   * Counts as one API request against the monthly budget.
+   */
+  async fetchTitleFull(motnId: string): Promise<import("./motn-mapper").EnrichedCandidate | null> {
+    const checkedAt = new Date();
+    try {
+      const show = await this.client.showsApi.getShow({
+        id: motnId,
+        country: this.motnCountry,
+        seriesGranularity: GetShowSeriesGranularityEnum.Season,
+      });
+      return mapShowToCandidate(show, this.motnCountry, checkedAt);
+    } catch (err) {
+      const msg = String(err);
+      if (msg.includes("404") || msg.includes("not found")) return null;
+      throw new AdapterError(
+        `fetchTitleFull failed for motnId:${motnId}: ${msg}`,
+        "movie_of_the_night",
+        err,
+      );
+    }
+  }
+
   // ── Incremental refresh ────────────────────────────────────────────────────
 
   /**

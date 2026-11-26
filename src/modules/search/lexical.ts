@@ -19,6 +19,11 @@ import {
 } from "../../lib/db/schema";
 import type { BrowseResult, TitleAvailabilityItem, TitleListItem } from "../catalog/browse";
 import { decodeCursor, encodeCursor } from "../catalog/browse";
+import {
+  computeConfidence,
+  fetchProviderWatermarks,
+  getFreshnessConfig,
+} from "../catalog/freshness";
 
 export interface SearchParams {
   query: string;
@@ -115,6 +120,8 @@ export async function searchTitles(db: Db, params: SearchParams): Promise<Browse
       status: availabilityObservations.status,
       scope: availabilityObservations.scope,
       checkedAt: availabilityObservations.checkedAt,
+      validUntil: availabilityObservations.validUntil,
+      explicitExpiry: availabilityObservations.explicitExpiry,
     })
     .from(availabilityObservations)
     .innerJoin(providers, eq(providers.id, availabilityObservations.providerId))
@@ -128,6 +135,11 @@ export async function searchTitles(db: Db, params: SearchParams): Promise<Browse
       ),
     );
 
+  // Fetch provider watermarks for freshness confidence
+  const uniqueSlugs = [...new Set(availRows.map((a) => a.providerSlug))];
+  const watermarks = await fetchProviderWatermarks(db, uniqueSlugs);
+  const cfg = getFreshnessConfig();
+
   const genresByTitle = new Map<string, string[]>();
   for (const g of genreRows) {
     const arr = genresByTitle.get(g.titleId) ?? [];
@@ -140,12 +152,22 @@ export async function searchTitles(db: Db, params: SearchParams): Promise<Browse
     const byProvider = availByTitle.get(a.titleId) ?? new Map<string, TitleAvailabilityItem>();
     const existing = byProvider.get(a.providerId);
     if (!existing || (existing.status === "STALE" && a.status === "VERIFIED")) {
+      const wm = watermarks.get(a.providerSlug) ?? null;
       byProvider.set(a.providerId, {
         providerId: a.providerId,
         providerSlug: a.providerSlug,
         status: a.status as "VERIFIED" | "STALE",
         scope: a.scope as "TITLE" | "SEASON",
         checkedAt: a.checkedAt,
+        confidence: computeConfidence(
+          a.status as "VERIFIED" | "STALE",
+          a.checkedAt,
+          a.explicitExpiry ? a.validUntil : null,
+          wm?.processedThrough ?? null,
+          cfg,
+          new Date(),
+          wm?.coverageSince ?? null,
+        ),
       });
     }
     availByTitle.set(a.titleId, byProvider);

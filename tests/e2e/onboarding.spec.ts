@@ -103,9 +103,16 @@ test.describe("Provider onboarding", () => {
   test("CTA button enables after selecting a provider", async ({ page }) => {
     await page.goto("/onboarding");
 
-    // Click the Netflix card (button with aria-pressed)
     const netflixBtn = page.getByRole("button", { name: /Netflix/i });
-    await netflixBtn.click();
+
+    // Click with retry: a click that lands before React finishes hydrating
+    // is silently dropped (no event handler attached yet). expect.toPass()
+    // retries the entire block — the subsequent attempt fires after hydration
+    // and the aria-pressed state update confirms the click registered.
+    await expect(async () => {
+      await netflixBtn.click();
+      await expect(netflixBtn).toHaveAttribute("aria-pressed", "true", { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
 
     // Button should now show selection count and be enabled
     const submitBtn = page.getByRole("button", { name: /browse 1 service/i });
@@ -116,8 +123,16 @@ test.describe("Provider onboarding", () => {
     await page.goto("/onboarding");
 
     const netflixBtn = page.getByRole("button", { name: /Netflix/i });
-    await netflixBtn.click(); // select
-    await netflixBtn.click(); // deselect
+
+    // First click: wait for select to register (guards against pre-hydration click loss)
+    await expect(async () => {
+      await netflixBtn.click();
+      await expect(netflixBtn).toHaveAttribute("aria-pressed", "true", { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+
+    // Second click: deselect
+    await netflixBtn.click();
+    await expect(netflixBtn).toHaveAttribute("aria-pressed", "false");
 
     const disabledBtn = page.getByRole("button", { name: /select at least one/i });
     await expect(disabledBtn).toBeDisabled();
@@ -194,5 +209,66 @@ test.describe("Browse after onboarding", () => {
     await expect(page).toHaveURL(/\/onboarding/);
     // Should NOT show any title content
     await expect(page.getByText("Stranger Things")).not.toBeVisible();
+  });
+
+  test("search bar appears immediately after onboarding without page refresh", async ({
+    page,
+    context,
+  }) => {
+    // Regression test: AppHeader was a server component receiving selectedSlugs as a
+    // prop from RootLayout. Shared layouts are not re-rendered during client-side
+    // navigation, so the prop stayed stale (empty) after router.push("/") in
+    // ProviderSelector. The fix converts AppHeader to a client component that reads
+    // selectedSlugs from ProviderContext, which is updated synchronously before push().
+
+    await context.clearCookies();
+
+    // Note: /api/providers is NOT mocked here. The onboarding page is a Next.js server
+    // component that queries the DB directly (server-side) — it does not use the API
+    // route. The browser-side mock would be ignored. We rely on real DB data for
+    // provider cards, same as the user would see.
+    await page.route("/api/titles*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(MOCK_TITLES),
+      }),
+    );
+    await page.route("/api/genres*", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ genres: [] }),
+      }),
+    );
+
+    // Fresh session → redirected to onboarding
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/onboarding/);
+
+    const netflixBtn = page.getByRole("button", { name: /Netflix/i });
+
+    // Click with retry: guard against clicking before React hydration completes
+    // (see CTA test above for a full explanation of this pattern).
+    await expect(async () => {
+      await netflixBtn.click();
+      await expect(netflixBtn).toHaveAttribute("aria-pressed", "true", { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+
+    // Select a provider using real DB data and confirm
+    // Assert the CTA is enabled before clicking it — this is a separate interaction
+    // step, not chained, so we can clearly see which step fails if something is wrong
+    const confirmBtn = page.getByRole("button", { name: /browse 1 service/i });
+    await expect(confirmBtn).toBeEnabled();
+    await confirmBtn.click();
+
+    // After client-side navigation to "/", the search bar must be visible
+    // WITHOUT any page reload — this is the regression being guarded.
+    // AppHeader reads selectedSlugs from ProviderContext (updated by setSelectedSlugs
+    // in handleConfirm before router.push), so it re-renders reactively.
+    await expect(page).not.toHaveURL(/\/onboarding/);
+    await expect(
+      page.getByRole("searchbox", { name: /search titles/i }),
+    ).toBeVisible({ timeout: 5000 });
   });
 });

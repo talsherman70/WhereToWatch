@@ -84,6 +84,8 @@ test.describe("Search page", () => {
   test("shows search results on /search page", async ({ page }) => {
     // Search page is SSR — uses real DB, not /api/search mock.
     // Use a title confirmed in the live DB on Netflix IL.
+    // REQUIRES: migration 0005 applied to production DB (adds explicit_expiry column
+    //   and refresh_watermarks table used by hybridSearch). Will fail until 0005 is applied.
     await page.goto("/search?q=Breaking+Bad&providers=netflix&country=IL");
 
     // Use the title card link (aria-label includes title + year) to avoid strict-mode
@@ -114,7 +116,7 @@ test.describe("Search page", () => {
     await expect(page.getByRole("article")).not.toBeVisible();
   });
 
-  test("shows search mode note (lexical only in M3)", async ({ page }) => {
+  test("shows search mode note", async ({ page }) => {
     await page.route("/api/search*", (route) => {
       return route.fulfill({
         status: 200,
@@ -129,8 +131,11 @@ test.describe("Search page", () => {
       });
     });
 
+    // SSR renders via hybridSearch; mode note reflects actual search mode.
+    // REQUIRES: migration 0005 applied to production DB (hybridSearch SELECTs
+    //   explicit_expiry column). Will fail until 0005 is applied.
     await page.goto("/search?q=test&providers=prime&country=IL");
-    await expect(page.getByText(/keyword match/i)).toBeVisible();
+    await expect(page.getByText(/keyword search|AI-enhanced search/i)).toBeVisible();
   });
 
   test("redirects to onboarding if no providers selected", async ({ page, context }) => {

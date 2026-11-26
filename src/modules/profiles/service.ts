@@ -32,6 +32,7 @@ export class AccountDeletedException extends Error {
 export interface ProfileRow {
   userId: string;
   countryCode: string;
+  displayName: string | null;
   deletedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -165,4 +166,23 @@ export async function resolveProviderSlugsToIds(
     .from(providers)
     .where(and(inArray(providers.slug, slugs), eq(providers.active, true)));
   return rows;
+}
+
+/**
+ * Updates the display name for the given user.
+ * Trims the value. Throws if the resulting string is empty or exceeds 64 chars.
+ */
+export async function updateDisplayName(
+  db: Db,
+  userId: string,
+  rawName: string,
+): Promise<void> {
+  const name = rawName.trim();
+  if (name.length === 0) throw new Error("Display name cannot be empty");
+  if (name.length > 64) throw new Error("Display name must be 64 characters or fewer");
+
+  await db
+    .update(profiles)
+    .set({ displayName: name, updatedAt: new Date() })
+    .where(eq(profiles.userId, userId));
 }

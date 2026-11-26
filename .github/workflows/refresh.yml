@@ -1,0 +1,74 @@
+name: Availability Refresh
+
+# ── PRODUCTION SCHEDULING DISABLED ────────────────────────────────────────────
+#
+# The `schedule` trigger is commented out intentionally. Do NOT uncomment
+# until ALL of the following are verified (correction #10):
+#
+#   1. MOTN billing reset date confirmed with MOTN support (assumed UTC calendar
+#      month — see budget.ts). Enabling before verification risks over-spending.
+#   2. All required GitHub secrets are configured:
+#        DATABASE_URL             — Supabase transaction pooler
+#        DATABASE_URL_UNPOOLED    — Direct/session-pooler (advisory lock)
+#        MOTN_API_KEY             — Movie of the Night API key
+#        SUPABASE_SERVICE_ROLE_KEY — Auth admin operations (deletion cleanup)
+#        NEXT_PUBLIC_SUPABASE_URL  — Supabase project URL (required by admin client)
+#   3. The migration 0005_m6c_refresh.sql has been applied to production.
+#   4. A manual test run via workflow_dispatch has completed successfully.
+#
+# To enable: uncomment the `schedule:` block below, commit, and push.
+#
+# on:
+#   schedule:
+#     - cron: "0 2 * * *"
+#   workflow_dispatch:
+
+on:
+  workflow_dispatch:
+
+# Prevent overlapping automated runs. cancel-in-progress: false ensures a
+# running job finishes before the next scheduled run starts.
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Incremental availability refresh + deletion cleanup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run incremental refresh
+        run: npx tsx scripts/run-refresh.ts
+        env:
+          DATABASE_URL:              ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_UNPOOLED:     ${{ secrets.DATABASE_URL_UNPOOLED }}
+          MOTN_API_KEY:              ${{ secrets.MOTN_API_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          NEXT_PUBLIC_SUPABASE_URL:  ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          AVAILABILITY_REFRESH_TTL_DAYS:    "14"
+          AVAILABILITY_CHANGE_FEED_TTL_DAYS: "7"
+          MOTN_MONTHLY_AUTO_LIMIT:  "800"
+          MOTN_MONTHLY_MANUAL_LIMIT: "200"
+          RUN_TYPE: "auto"
+
+      # Optional: generate embeddings for titles ingested via ADDED events.
+      # Requires OPENAI_API_KEY and OPENAI_TERMS_ACCEPTED to be configured.
+      # Uncomment after reviewing OpenAI pricing and setting secrets.
+      # - name: Generate embeddings for new titles
+      #   run: npx tsx scripts/generate-embeddings.ts
+      #   env:
+      #     DATABASE_URL:          ${{ secrets.DATABASE_URL }}
+      #     OPENAI_API_KEY:        ${{ secrets.OPENAI_API_KEY }}
+      #     OPENAI_TERMS_ACCEPTED: "true"

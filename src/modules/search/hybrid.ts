@@ -35,6 +35,11 @@ import {
   type TitleListItem,
 } from "../catalog/browse";
 import {
+  computeConfidence,
+  fetchProviderWatermarks,
+  getFreshnessConfig,
+} from "../catalog/freshness";
+import {
   generateQueryEmbedding,
   MODEL_ID,
 } from "./embeddings";
@@ -55,6 +60,14 @@ export interface HybridSearchParams {
   type?: "MOVIE" | "SERIES";
   cursor?: string;
   limit: number;
+  /**
+   * When true, skips semantic retrieval and returns lexical results only.
+   * Used by callers that have already determined semantic retrieval should be
+   * bypassed — e.g. the SSR search path when the per-IP rate limit is exceeded.
+   * The result always has searchMode "LEXICAL" and degraded false (rate limiting
+   * is not an embedding service failure).
+   */
+  forceLexical?: boolean;
 }
 
 export interface HybridSearchResult extends BrowseResult {
@@ -220,6 +233,8 @@ export async function fetchTitleData(
         status: availabilityObservations.status,
         scope: availabilityObservations.scope,
         checkedAt: availabilityObservations.checkedAt,
+        validUntil: availabilityObservations.validUntil,
+        explicitExpiry: availabilityObservations.explicitExpiry,
       })
       .from(availabilityObservations)
       .innerJoin(providers, eq(providers.id, availabilityObservations.providerId))
@@ -234,6 +249,11 @@ export async function fetchTitleData(
       ),
   ]);
 
+  // Fetch change-feed watermarks for confidence computation
+  const providerSlugs = [...new Set(availRows.map((a) => a.providerSlug))];
+  const watermarkMap = await fetchProviderWatermarks(db, providerSlugs);
+  const freshnessConfig = getFreshnessConfig();
+
   const genresByTitle = new Map<string, string[]>();
   for (const g of genreRows) {
     const arr = genresByTitle.get(g.titleId) ?? [];
@@ -247,12 +267,22 @@ export async function fetchTitleData(
       availByTitle.get(a.titleId) ?? new Map<string, TitleAvailabilityItem>();
     const existing = byProvider.get(a.providerId);
     if (!existing || (existing.status === "STALE" && a.status === "VERIFIED")) {
+      const wm = watermarkMap.get(a.providerSlug) ?? null;
       byProvider.set(a.providerId, {
         providerId: a.providerId,
         providerSlug: a.providerSlug,
         status: a.status as "VERIFIED" | "STALE",
         scope: a.scope as "TITLE" | "SEASON",
         checkedAt: a.checkedAt,
+        confidence: computeConfidence(
+          a.status as "VERIFIED" | "STALE",
+          a.checkedAt,
+          a.explicitExpiry ? a.validUntil : null,
+          wm?.processedThrough ?? null,
+          freshnessConfig,
+          new Date(),
+          wm?.coverageSince ?? null,
+        ),
       });
     }
     availByTitle.set(a.titleId, byProvider);
@@ -287,7 +317,7 @@ export async function hybridSearch(
   db: Db,
   params: HybridSearchParams,
 ): Promise<HybridSearchResult> {
-  const { query, providerIds, countryCode, type, cursor, limit } = params;
+  const { query, providerIds, countryCode, type, cursor, limit, forceLexical } = params;
 
   if (providerIds.length === 0 || !query.trim()) {
     return { items: [], nextCursor: null, hasMore: false, searchMode: "LEXICAL", degraded: false };
@@ -312,7 +342,7 @@ export async function hybridSearch(
   let semanticCandidates: SemanticCandidate[] = [];
   let intent: SearchIntent | null = null;
 
-  if (route === "HYBRID") {
+  if (route === "HYBRID" && !forceLexical) {
     searchMode = "SEMANTIC";
 
     const [embeddingResult, intentResult] = await Promise.allSettled([

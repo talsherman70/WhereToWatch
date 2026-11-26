@@ -32,8 +32,8 @@ export function SearchBar({ providerSlugs, country }: Props) {
         type="search"
         value={value}
         onChange={(e) => setValue(e.target.value)}
-        placeholder="Search movies & series…"
-        aria-label="Search titles"
+        placeholder="Search or describe what you want to watch…"
+        aria-label="Search movies and series"
         className="w-full rounded-l-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-100 placeholder-gray-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
       />
       <button

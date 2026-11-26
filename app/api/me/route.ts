@@ -15,6 +15,7 @@ import {
   getOrCreateProfile,
   getUserSubscriptions,
   AccountDeletedException,
+  updateDisplayName,
 } from "../../../src/modules/profiles/service";
 import { deleteUserAccount } from "../../../src/modules/profiles/deletion";
 
@@ -68,6 +69,7 @@ export async function GET() {
     return NextResponse.json({
       userId: user.id,
       email: user.email,
+      displayName: profile.displayName ?? null,
       countryCode: profile.countryCode,
       subscriptions: subscriptions.map((p) => ({
         id: p.id,
@@ -88,6 +90,56 @@ export async function GET() {
 const deleteBodySchema = z.object({
   confirm: z.literal("delete my account"),
 });
+
+const patchBodySchema = z.object({
+  displayName: z.string().min(1).max(64),
+});
+
+export async function PATCH(req: NextRequest) {
+  try {
+    const supabase = await createSupabaseServerClient();
+    const {
+      data: { user },
+      error,
+    } = await supabase.auth.getUser();
+
+    if (error || !user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    }
+
+    const parsed = patchBodySchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "Invalid body", details: parsed.error.flatten() },
+        { status: 400 },
+      );
+    }
+
+    const db = getDb();
+    // Tombstone check: prevent updates on deleted accounts.
+    // getOrCreateProfile throws AccountDeletedException when deletedAt is set.
+    await getOrCreateProfile(db, user.id);
+    await updateDisplayName(db, user.id, parsed.data.displayName);
+
+    return NextResponse.json({ updated: true });
+  } catch (err) {
+    if (err instanceof AccountDeletedException) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (err instanceof Error && err.message.includes("Display name")) {
+      return NextResponse.json({ error: err.message }, { status: 400 });
+    }
+    console.error("[PATCH /api/me]", err);
+    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+  }
+}
 
 /**
  * DELETE /api/me

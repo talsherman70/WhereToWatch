@@ -57,6 +57,13 @@ export class BudgetExhaustedError extends Error {
 export class BudgetTracker {
   private _used: number;
 
+  /**
+   * Optional async function that atomically reserves one request from a
+   * persistent (DB-backed) budget. When set, tryRecord() delegates to this
+   * function instead of the in-memory counter.
+   */
+  asyncConsume?: () => Promise<boolean>;
+
   constructor(
     initialUsed: number,
     private readonly limit: number,
@@ -80,6 +87,25 @@ export class BudgetTracker {
   /** Record one request against the budget. Caller must check canRequest() first. */
   recordRequest(): void {
     this._used++;
+  }
+
+  /**
+   * Atomically record one request against the budget.
+   *
+   * If asyncConsume is set, delegates to it (DB-backed, MVCC-safe).
+   * Otherwise falls back to the in-memory counter (canRequest + recordRequest).
+   *
+   * Returns true if the request was reserved; false if the budget is exhausted.
+   */
+  async tryRecord(): Promise<boolean> {
+    if (this.asyncConsume !== undefined) {
+      return this.asyncConsume();
+    }
+    if (this.canRequest()) {
+      this.recordRequest();
+      return true;
+    }
+    return false;
   }
 }
 
@@ -190,7 +216,8 @@ async function ingestShowType(
   let failed = 0;
 
   while (true) {
-    if (!budget.canRequest()) {
+    const allowed = await budget.tryRecord();
+    if (!allowed) {
       await updateJobCursor(
         db,
         jobId,
@@ -199,7 +226,6 @@ async function ingestShowType(
       return { discovered, ingested, skipped, failed, budgetExhausted: true };
     }
 
-    budget.recordRequest();
     log(
       `    ${slug}/${showType} cursor=${pageCursor?.slice(0, 24) ?? "start"} ` +
         `[req ${budget.used}/${budget.used + budget.remaining}]`,

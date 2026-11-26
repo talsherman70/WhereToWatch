@@ -35,29 +35,6 @@ const MOCK_MOVIE = {
   ],
 };
 
-const MOCK_SERIES = {
-  id: "series-uuid-1",
-  type: "SERIES",
-  canonicalTitle: "Game of Thrones",
-  originalTitle: null,
-  releaseYear: null,
-  firstAirYear: 2011,
-  seasonCount: 8,
-  runtime: null,
-  posterUrl: null,
-  rating: 9.2,
-  popularity: 2000,
-  genres: ["Drama", "Fantasy"],
-  availability: [
-    {
-      providerId: "uuid-hbo",
-      providerSlug: "hbo",
-      status: "VERIFIED",
-      scope: "TITLE",
-      checkedAt: new Date().toISOString(),
-    },
-  ],
-};
 
 test.describe("Browse page", () => {
   test.beforeEach(async ({ page, context }) => {

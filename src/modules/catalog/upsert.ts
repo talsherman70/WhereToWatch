@@ -222,6 +222,7 @@ export async function upsertAvailabilityObservation(
       source: obs.source,
       checkedAt: obs.checkedAt,
       validUntil: obs.validUntil,
+      explicitExpiry: obs.explicitExpiry,
       deepLink: obs.deepLink,
       fallbackLink: obs.fallbackLink,
       tierNote: obs.tierNote,

@@ -54,48 +54,6 @@ const MOCK_EMPTY_WATCHLIST = {
   hasMore: false,
 };
 
-const MOCK_TITLE_DETAIL = {
-  id: "title-detail-1",
-  type: "MOVIE",
-  canonicalTitle: "Inception",
-  originalTitle: null,
-  releaseYear: 2010,
-  firstAirYear: null,
-  lastAirYear: null,
-  runtime: 148,
-  seasonCount: null,
-  episodeCount: null,
-  posterUrl: null,
-  backdropUrl: null,
-  rating: 8.8,
-  popularity: 950,
-  synopsis: "A thief who steals corporate secrets through dreams.",
-  genres: ["Action", "Sci-Fi"],
-  availability: [
-    {
-      providerId: "uuid-netflix",
-      providerSlug: "netflix",
-      status: "VERIFIED",
-      scope: "TITLE",
-      checkedAt: new Date().toISOString(),
-    },
-  ],
-  titleAvailability: [
-    {
-      providerId: "uuid-netflix",
-      providerSlug: "netflix",
-      providerDisplayName: "Netflix",
-      status: "VERIFIED",
-      scope: "TITLE",
-      checkedAt: new Date().toISOString(),
-      validUntil: null,
-      deepLink: "https://netflix.com/watch/123",
-      fallbackLink: null,
-      tierNote: null,
-    },
-  ],
-  seasonDetail: [],
-};
 
 // ── Watchlist page — unauthenticated ──────────────────────────────────────────
 

@@ -90,6 +90,7 @@ export function mapStreamingOption(
   if (option.type !== StreamingOptionType.Subscription) return null;
 
   const tierNote = option.addon ? `Add-on required: ${option.addon.id}` : null;
+  const explicitExpiry = option.expiresOn != null && option.expiresOn > 0;
 
   return {
     titleId,
@@ -101,6 +102,7 @@ export function mapStreamingOption(
     status: "VERIFIED",
     checkedAt,
     validUntil: computeValidUntil(option.expiresOn, checkedAt),
+    explicitExpiry,
     source: "movie_of_the_night",
     rawReference: JSON.stringify({
       motnShowId,

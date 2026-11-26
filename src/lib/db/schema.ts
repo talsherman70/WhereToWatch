@@ -8,6 +8,7 @@ import {
   uniqueIndex,
   index,
   pgEnum,
+  primaryKey,
   real,
   varchar,
   jsonb,
@@ -86,6 +87,8 @@ export const profiles = pgTable("profiles", {
   // Account deletion tombstone (migration 0004). NULL = active account.
   // Set by DELETE /api/me; row removed after Supabase Auth user deletion succeeds.
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  // Display name (migration 0007). Nullable — existing accounts may have null.
+  displayName: text("display_name"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -241,6 +244,7 @@ export const availabilityObservations = pgTable(
     source: availabilitySourceEnum("source").notNull(),
     checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
     validUntil: timestamp("valid_until", { withTimezone: true }),
+    explicitExpiry: boolean("explicit_expiry").notNull().default(false),
     deepLink: text("deep_link"),
     fallbackLink: text("fallback_link"),
     tierNote: text("tier_note"),
@@ -407,10 +411,72 @@ export const ingestionJobs = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    requestsUsed: integer("requests_used").notNull().default(0),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("idx_ingestion_jobs_status").on(t.status),
     index("idx_ingestion_jobs_source").on(t.source),
   ],
+);
+
+// ── api_request_log ────────────────────────────────────────────────────────
+// Pre-consumed MOTN API request log for crash-safe monthly budget tracking.
+// Each row is inserted BEFORE the outbound API call.
+// billing_month: YYYY-MM (UTC calendar month), set at insert time.
+// run_type: 'auto' (cron) | 'manual' (developer scripts)
+// See src/modules/ingestion/budget.ts for enforcement logic.
+
+export const apiRequestLog = pgTable(
+  "api_request_log",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    source: text("source").notNull(),
+    runType: varchar("run_type", { length: 8 }).notNull().default("auto"),
+    billingMonth: varchar("billing_month", { length: 7 }).notNull(),
+    jobId: uuid("job_id").references(() => ingestionJobs.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_api_request_log_budget").on(t.source, t.runType, t.billingMonth),
+    index("idx_api_request_log_total").on(t.source, t.billingMonth),
+  ],
+);
+
+// ── api_budget_counters ───────────────────────────────────────────────────
+// MVCC-safe atomic counters for monthly API budget enforcement.
+// Updated via conditional UPDATE (count + 1 WHERE count < limit) to prevent
+// races under PostgreSQL READ COMMITTED. api_request_log remains for audit.
+// See src/modules/ingestion/budget.ts for enforcement logic.
+
+export const apiBudgetCounters = pgTable(
+  "api_budget_counters",
+  {
+    source: text("source").notNull(),
+    runType: varchar("run_type", { length: 8 }).notNull().default("auto"),
+    billingMonth: varchar("billing_month", { length: 7 }).notNull(),
+    count: integer("count").notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.source, t.runType, t.billingMonth] })],
+);
+
+// ── refresh_watermarks ────────────────────────────────────────────────────
+// Per-provider change-feed checkpoints. processed_through records the
+// run_start_time of the last fully completed refresh for (source, provider_slug).
+// Advanced only after ALL change types complete. Used as the base for the next
+// run's `since` parameter (minus OVERLAP_SECONDS for clock drift safety).
+// See src/modules/ingestion/watermarks.ts.
+
+export const refreshWatermarks = pgTable(
+  "refresh_watermarks",
+  {
+    source: text("source").notNull(),
+    providerSlug: varchar("provider_slug", { length: 32 }).notNull(),
+    processedThrough: timestamp("processed_through", { withTimezone: true }).notNull(),
+    /** Earliest `since` timestamp ever used in a completed refresh for this provider.
+     *  NULL until the first successful cron run writes it. Only moves backward (LEAST). */
+    coverageSince: timestamp("coverage_since", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.source, t.providerSlug] })],
 );

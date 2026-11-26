@@ -78,6 +78,12 @@ export interface AvailabilityObservation {
    * Computed by the adapter from source-specific TTL rules; nullable if unknown.
    */
   validUntil: Date | null;
+  /**
+   * true only when the data source provided an explicit license expiration
+   * (e.g., MOTN expiresOn > 0). false for synthetic TTL fallbacks.
+   * Callers should pass null to computeConfidence when this is false.
+   */
+  explicitExpiry: boolean;
 
   // ── Provenance (FR-044) ──────────────────────────────────────────────────────
   source: AvailabilitySource;

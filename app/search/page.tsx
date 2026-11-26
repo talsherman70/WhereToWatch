@@ -1,20 +1,26 @@
 /**
- * Search results page — lexical title search with eligibility filter.
+ * Search results page — hybrid search (lexical + semantic) with eligibility filter.
  *
- * Server component: runs the search query server-side, returns initial results.
- * Client TitleGrid handles load-more pagination.
+ * Server component: runs the search query server-side via hybridSearch, returns
+ * initial results. Client TitleGrid handles load-more pagination via /api/search.
+ *
+ * Both the SSR render and client pagination use the same hybridSearch engine.
+ * IP-based rate limiting applies to both paths. On the SSR path, a rate-limited
+ * request degrades to lexical search rather than rejecting the page — the user
+ * still gets results, just not AI-enhanced.
  *
  * FR-024: honest empty state when no results match.
- * FR-025: AI search deferred to M4; this page shows only lexical results.
+ * FR-025: lexical fallback when embedding service is unavailable.
  */
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { parseGuestProviderCookie, GUEST_PROVIDERS_COOKIE } from "../../src/lib/guest-context";
 import { getDb } from "../../src/lib/db";
 import { resolveProviderSlugsToIds } from "../../src/modules/profiles/service";
-import { searchTitles, type SearchParams } from "../../src/modules/search/lexical";
+import { hybridSearch } from "../../src/modules/search/hybrid";
+import { checkRateLimit, hashIp } from "../../src/modules/search/rate-limit";
 import { TitleGrid } from "../../src/components/catalog/TitleGrid";
 import { TitleGridSkeleton } from "../../src/components/catalog/TitleSkeleton";
 import { EmptyState } from "../../src/components/ui/EmptyState";
@@ -58,17 +64,26 @@ export default async function SearchPage({ searchParams }: PageProps) {
   const providerIds = resolved.map((p) => p.id);
   const providerSlugsParam = rawSlugs.join(",");
 
-  const params: SearchParams = {
+  // Per-IP rate limiting: shared window with /api/search pagination.
+  // Exceeding the limit degrades to lexical mode (no embedding call) rather
+  // than rejecting the page — the user still gets results.
+  const headerStore = await headers();
+  const rawIp =
+    headerStore.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    headerStore.get("x-real-ip") ??
+    "unknown";
+  const { allowed: rlAllowed } = await checkRateLimit(db, hashIp(rawIp));
+
+  const result = await hybridSearch(db, {
     query,
     providerIds,
     countryCode: country,
     type,
     limit: PAGE_LIMIT,
-  };
+    forceLexical: !rlAllowed,
+  });
 
-  const result = await searchTitles(db, params);
-
-  // Build fetch URL for client pagination
+  // Build fetch URL for client pagination (uses /api/search which applies rate limiting)
   const baseParams = new URLSearchParams({
     q: query,
     providers: providerSlugsParam,
@@ -80,6 +95,8 @@ export default async function SearchPage({ searchParams }: PageProps) {
 
   const serializedItems: TitleCardData[] = result.items.map(serializeTitle);
 
+  const modeLabel = result.searchMode === "SEMANTIC" ? "AI-enhanced" : "keyword";
+
   return (
     <div className="space-y-5">
       <div>
@@ -90,6 +107,9 @@ export default async function SearchPage({ searchParams }: PageProps) {
           {result.items.length === 0
             ? "No matches found."
             : `${result.items.length}${result.hasMore ? "+" : ""} title${result.items.length !== 1 ? "s" : ""} — subscription-eligible only`}
+          {result.degraded && (
+            <span className="ml-2 text-xs text-yellow-500">(keyword mode — AI unavailable)</span>
+          )}
         </p>
       </div>
 
@@ -113,7 +133,9 @@ export default async function SearchPage({ searchParams }: PageProps) {
       )}
 
       <p className="text-xs text-gray-600">
-        Search mode: keyword match (title). AI-assisted natural-language search coming in a future update.
+        {modeLabel === "AI-enhanced"
+          ? "AI-enhanced search — understands natural language like \u201cpsychological thrillers with unexpected endings\u201d."
+          : "Keyword search — exact title match."}
       </p>
     </div>
   );

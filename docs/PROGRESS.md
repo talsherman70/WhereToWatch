@@ -1,7 +1,149 @@
 # Progress
 
-Current milestone: M6-A — Security and deployment preparation
-Status: COMPLETE — all checks passed, awaiting user M6-A approval before M6-B
+Current milestone: M6-D — Auth stabilization, AI search, display name, sign-out
+Status: COMPLETE (2026-11-25)
+
+## M6-D Stabilization (2026-11-25)
+
+### Status: COMPLETE
+
+### Changes implemented
+
+#### Issue 1 — Auth & subscription restoration
+- `app/api/auth/restore-session/route.ts` (new): Returns saved provider slugs for authenticated user.
+- `app/auth/sign-in/page.tsx`: After sign-in, calls restore-session, writes sd_providers cookie + localStorage, then redirects. Clears stale cookie on first sign-in with no saved subs.
+- `app/auth/callback/route.ts`: Hydrates sd_providers cookie from DB subscriptions; routes returning users to homepage, new users to onboarding.
+- `src/components/layout/UserNav.tsx` (new): Auth-aware header nav showing Account + Sign out when authenticated. Sign-out clears sd_providers cookie/localStorage before signOut().
+
+#### Issue 2 — AI search
+- `app/search/page.tsx`: Replaced `searchTitles` (lexical) with `hybridSearch`. Both SSR and client pagination now use the same engine. False "coming soon" text removed; mode label shows "AI-enhanced" or "keyword (AI unavailable)".
+- `src/components/layout/SearchBar.tsx`: Updated placeholder to "Search or describe what you want to watch…".
+
+#### Issue 3 — Registration & profile
+- `supabase/migrations/0007_profiles_display_name.sql`: Adds `display_name text` column to profiles with 1–64 char constraint. Updates `handle_new_user` trigger to persist display name from `raw_user_meta_data`.
+  - **Trigger truncation fix (2026-11-25)**: Added `LEFT(..., 64)` truncation before CHECK constraint evaluation: `NULLIF(LEFT(TRIM(COALESCE(raw_user_meta_data->>'display_name', '')), 64), '')`. Without this, an oversized display_name in `raw_user_meta_data` causes the CHECK constraint to fail and no profile row is created.
+- `src/lib/db/schema.ts`: Added `displayName` to profiles table.
+- `src/modules/profiles/service.ts`: Added `displayName` to `ProfileRow`, added `updateDisplayName()`.
+- `app/auth/sign-up/page.tsx`: Added display name field, password confirmation, field-level validation.
+- `app/account/page.tsx` (new): Account settings page with display name editing.
+- `src/components/account/DisplayNameForm.tsx` (new): Inline display name edit form.
+- `app/api/me/route.ts`: GET exposes `displayName`; PATCH updates display name.
+  - **Tombstone protection fix (2026-11-25)**: PATCH handler now calls `getOrCreateProfile(db, user.id)` before `updateDisplayName`. Catches `AccountDeletedException` and returns 401. Prevents tombstoned accounts from updating their display name.
+
+#### Issue 4 — Auth UX
+- Spinner (SVG with `animate-spin`) added to sign-in and sign-up submit buttons.
+- All inputs disabled during submission.
+- Friendly error messages (credential errors, rate limits, unconfirmed email).
+- Unconfirmed email: shows explanation + "Resend confirmation email" button.
+- Sign-up: field-level validation messages with ARIA `aria-describedby` links.
+
+#### Issue 5 — Regression tests
+- `tests/smoke/production.spec.ts`: Added sign-up field tests, returning-user sign-in test, account page test, sign-out test, search API mode test, SSR+pagination consistency test.
+- Authenticated tests: `beforeAll` throws in CI if credentials absent; outside CI, skips as before.
+- `tests/e2e/auth.spec.ts` (new): Mock-based E2E for sign-in/sign-up UI flows.
+- **Mobile Safari hydration fix (2026-11-25)**: Added `await page.waitForLoadState("networkidle")` before form interactions in 4 auth tests (loading spinner, invalid credentials, unconfirmed email, check-email screen). Without this, React event handlers are not attached when the click fires on Mobile Safari, causing the submit button to never enter the disabled state.
+
+#### Issue 6 — SSR search rate limiting (2026-11-25)
+- **New**: `app/search/page.tsx` now reads the visitor IP from `x-forwarded-for` / `x-real-ip` headers, hashes it, and calls `checkRateLimit` before `hybridSearch`.
+  - If rate-limited: `forceLexical: true` is passed — user still gets results, just not AI-enhanced.
+  - If not rate-limited: `forceLexical: false` (normal hybrid path).
+- **New**: `forceLexical?: boolean` added to `HybridSearchParams` interface in `hybrid.ts`. When `true`, the embedding call is bypassed entirely (`searchMode` stays `"LEXICAL"`, `degraded` stays `false`). Rate-limit downgrade is distinct from API-unavailable degradation.
+- **Previous gap**: Rate limiting existed only on `/api/search` (client-side pagination). The SSR page load called `hybridSearch` directly, bypassing the per-IP limit entirely. Automated page navigations could trigger unbounded embedding API calls.
+
+#### Issue 7 — Migration 0005 dependency audit (2026-11-25)
+- **Finding**: ALL 5 schema changes in migration 0005 are **hard failures** in production paths — not gracefully degradable:
+  1. `explicit_expiry` column → SELECTed in `browse.ts` and `hybrid.ts`; INSERTed in `upsert.ts`; raw SQL `WHERE explicit_expiry = TRUE` in `runStalenessSweep`. Every page load fails without this column.
+  2. `api_budget_counters` table → `tryReserveRequest` in `budget.ts` (all ingestion budget checks).
+  3. `api_request_log` table → audit INSERT in `budget.ts`.
+  4. `refresh_watermarks` table → `getWatermark`/`advanceWatermark` in `watermarks.ts`, `fetchProviderWatermarks` in `freshness.ts`.
+  5. `ingestion_jobs.requests_used` column → `worker.ts` and `refresh.ts`.
+- **Corrected**: The defensive try-catch in `fetchProviderWatermarks` (catching "relation does not exist") has been **removed** (`src/modules/catalog/freshness.ts`). It was inconsistent — `explicit_expiry` (same migration) already hard-fails in `browse.ts`. Pretending 0005 is optional was misleading and masked the actual deployment ordering requirement.
+- **Corrected deployment order** (see below — Migration requirements section updated).
+
+#### Issue 8 — Error boundary (2026-11-25)
+- `app/error.tsx` (new): Root error boundary for the Next.js App Router. Catches unhandled errors from page components. The root layout (AppHeader, SearchBar) is preserved — only the page content segment is replaced with a "Something went wrong / Try again" UI.
+- **Why needed**: Without `error.tsx`, any page component error (e.g. `explicit_expiry column does not exist`) caused the entire render including the layout to fail. This meant the SearchBar E2E test failed with "element not found" rather than a meaningful search result.
+
+#### Issue 9 — E2E test cleanup (2026-11-25)
+- `tests/e2e/browse.spec.ts`: Removed unused `MOCK_SERIES` constant (ESLint `no-unused-vars`).
+- `tests/e2e/watchlist.spec.ts`: Removed unused `MOCK_TITLE_DETAIL` constant (ESLint `no-unused-vars`).
+- `tests/e2e/search.spec.ts`: Added comments to 2 SSR search tests documenting that they require migration 0005 on production DB.
+
+#### Issue 10 — Integration tests (2026-11-25)
+- `tests/integration/profiles.test.ts` (new): Real integration tests using postgres.js + Drizzle against live DB. Skips when `DATABASE_URL_UNPOOLED` is not set. Tests:
+  - Display name validation: empty → null, whitespace-only → null, 64-char accepted, 65-char rejected, surrounding spaces trimmed
+  - `updateDisplayName` CRUD: create, update, clear
+  - Tombstone read protection: `getOrCreateProfile` throws `AccountDeletedException` for deleted accounts
+  - Tombstone write protection: `updateDisplayName` on tombstoned account throws or is blocked
+  - Subscriptions: `setUserSubscriptions` / `getUserSubscriptions` round-trip
+  - Controlled semantic test: `hybridSearch` with `forceLexical: true` → `searchMode: "LEXICAL"`, `degraded: false`
+  - `hybridSearch` without API key (env-cleared) → `searchMode: "LEXICAL"`, `degraded: true` (FR-025 fallback, distinct from rate-limit path)
+
+### Migration requirements (CORRECTED)
+1. **Migration 0005** (`supabase/migrations/0005_m6c_refresh.sql`): **REQUIRED before deploying application code.** `browseEligibleTitles` SELECTs `explicit_expiry` on every page load — the app will error on every route without it. Apply this migration first.
+2. **Migration 0006** (`supabase/migrations/0006_catalog_security.sql`): Apply after 0005. Adds RLS policies for catalog tables.
+3. **Migration 0007** (`supabase/migrations/0007_profiles_display_name.sql`): Apply after 0006. Adds `display_name` column to profiles, updates `handle_new_user` trigger with LEFT(…,64) truncation.
+
+### Corrected deployment order
+1. Apply migration 0005 to production DB.
+2. Apply migration 0006 to production DB.
+3. Apply migration 0007 to production DB.
+4. Deploy application code (Vercel).
+5. Migration 0005 cron (`refresh.yml`) remains disabled until manually enabled per M6-C checklist.
+
+### Commands for applying migrations and running integration suite
+```bash
+# Apply migration 0005 (required before deployment)
+psql "$DATABASE_URL_UNPOOLED" -f supabase/migrations/0005_m6c_refresh.sql
+
+# Verify 0005 tables exist
+psql "$DATABASE_URL_UNPOOLED" -c "SELECT table_name FROM information_schema.tables \
+  WHERE table_schema='public' AND table_name IN ('api_budget_counters','api_request_log','refresh_watermarks');"
+# expect 3 rows
+
+# Apply migration 0006
+psql "$DATABASE_URL_UNPOOLED" -f supabase/migrations/0006_catalog_security.sql
+
+# Apply migration 0007
+psql "$DATABASE_URL_UNPOOLED" -f supabase/migrations/0007_profiles_display_name.sql
+
+# Run integration tests (require DATABASE_URL_UNPOOLED)
+DATABASE_URL_UNPOOLED="<connection-string>" npx vitest run tests/integration/
+
+# Full pre-deployment check
+npm run typecheck && npm run lint && npm run test && npm run build
+```
+
+### Known limitations
+- Display name is not backfilled for existing accounts — they see an empty field on the account page and can set it.
+- The `handle_new_user` trigger creates the profile row immediately on signup (before email confirmation). If confirmation is never completed, an orphaned profile row exists. This was true before this change.
+- Account deletion page not yet implemented — the DELETE /api/me endpoint exists but there is no UI for it.
+- The smoke account must have at least one saved subscription for the "returning user reaches homepage" test to pass its positive assertion.
+- 4 E2E tests require migration 0005 on the production DB and will fail until it is applied:
+  - `tests/e2e/search.spec.ts:84 — "shows search results on /search page"` (SSR, needs `explicit_expiry`)
+  - `tests/e2e/search.spec.ts:117 — "shows search mode note"` (SSR hybridSearch, needs `explicit_expiry`)
+  - Both above × Mobile Safari
+
+### CI results (M6-D final, 2026-11-25)
+- `npx tsc --noEmit` — **CLEAN** (0 errors)
+- `npx eslint --ext .ts,.tsx src app tests --max-warnings 0` — **CLEAN** (0 warnings, 0 errors)
+- `npx vitest run` — **437 passed / 46 skipped (integration, need DATABASE_URL_UNPOOLED) / 0 failed** (30+ test files)
+- `npm run build` — **SUCCESS** (all routes compile)
+- `npx playwright test` — **24 passed / 4 failing** (4 failures require migration 0005 on production DB — documented and expected)
+  - 24 passing: onboarding, auth (Chromium + Mobile Safari), browse, watchlist, search (mocked), search (redirect/empty-state)
+  - 4 failing: SSR search results + search mode note (×2 browsers) — will pass once migration 0005 is applied
+
+### Manual verification steps (post-deployment)
+1. Apply all 3 migrations (0005, 0006, 0007) in order.
+2. Deploy to Vercel. Confirm `GET /api/ready` returns `{"status":"ok","db":true,"auth":true}`.
+3. Sign up with a new account — confirm display name appears in Account page after confirming email.
+4. Sign in with an account that has saved subscriptions — verify no onboarding redirect.
+5. Sign in with a fresh account — verify redirect to onboarding.
+6. Search "psychological thrillers with unexpected endings" — verify "AI-enhanced" label appears (not "keyword").
+7. Sign out — verify "Sign in" appears in header, navigating to / redirects to onboarding.
+8. Switch accounts (sign in as A, sign out, sign in as B) — verify B's providers load, not A's.
+9. Account page — edit display name, save, reload, verify persisted.
+10. Confirm all 4 previously-failing E2E search tests now pass.
 
 ## Completed
 
@@ -423,34 +565,215 @@ Latency (ESTIMATE, includes local→Supabase RTT ~50-150ms not in production):
 
 ---
 
-## M6-B — Production Deployment and Smoke Tests (IN PROGRESS)
+## M6-B — Production Deployment and Smoke Tests (COMPLETE — 2026-11-22)
 
-### Status: Awaiting user setup
+### Deployed to production
+- Production URL: `https://where-to-watch-delta.vercel.app`
+- 15/15 production smoke tests passed (unauthenticated + authenticated flows)
+- Authenticated tests use `page.request` to share browser session cookies; `request` fixture was isolated
 
-The following files are complete:
+### Bug fixed: search bar missing after onboarding (no page refresh needed)
 
-| File | Purpose |
+**Root cause**: `AppHeader` was a server component receiving `selectedSlugs` as a prop from
+`RootLayout`. Shared layouts are NOT re-rendered during client-side navigation (`router.push("/")` from
+`ProviderSelector`), so the prop stayed stale (empty) after onboarding completed.
+
+**Fix**: Split `AppHeader` into:
+- `AppHeader.tsx` — stays server component for fast SSR; delegates dynamic content to `AppHeaderNav`
+- `AppHeaderNav.tsx` — new `"use client"` component that reads `selectedSlugs` from `useProviders()`
+  context; re-renders reactively when `setSelectedSlugs` is called in `ProviderSelector.handleConfirm`
+
+**Files changed**:
+| File | Change |
 |---|---|
-| `app/api/health/route.ts` | Liveness probe (unchanged behavior) |
-| `app/api/ready/route.ts` | Deep readiness check (DB + Auth) |
-| `playwright.smoke.config.ts` | Smoke test Playwright config (points at live URL) |
-| `tests/smoke/production.spec.ts` | 14 smoke tests covering health, ready, 401s, providers, recommendations, page loads, authenticated flows |
-| `vercel.json` | Vercel framework + API function maxDuration=30s |
-| `.github/workflows/ci.yml` | Smoke job removed — smoke tests are manual (Vercel + CI have no built-in deployment sync) |
+| `src/components/layout/AppHeaderNav.tsx` | New file — client component for search bar + provider pills + edit/get started link |
+| `src/components/layout/AppHeader.tsx` | Rewritten — server component shell, renders AppHeaderNav |
+| `app/layout.tsx` | Removed stale `selectedSlugs` prop from `<AppHeader>` |
+| `tests/e2e/onboarding.spec.ts` | Added regression test; fixed click pattern for pre-hydration safety |
 
-### Pending user actions (manual steps required)
+### CI results (M6-B)
+- `npx tsc --noEmit` — CLEAN
+- `npx next build` — SUCCESS (22 routes)
+- `npx vitest run` — **364 passed / 6 skipped (integration) / 0 failed**
+- `npx playwright test` — **70 passed / 4 skipped / 0 failed** (chromium + Mobile Safari)
 
-1. **Apply migration 0004** via Supabase SQL Editor; run verification query.
-2. **Set env vars** in `.env.local`: `DATABASE_URL` (transaction pooler, port 6543) and `DATABASE_URL_UNPOOLED` (direct, port 5432).
-3. **Verify connections** with node scripts provided.
-4. **Create GitHub repo** and push code.
-5. **Create Vercel project**, add all environment variables, trigger first deployment.
-6. **Report back**: migration output, connection test results, Vercel URL, any errors.
+### Note on stale server issue
+Playwright's `reuseExistingServer: !process.env.CI` reuses the server if port 3000 is in use.
+After `next build`, any reused server serves stale HTML (old CSS/JS hashes → 400 errors → React fails
+to hydrate). Always kill the server before running E2E tests after a rebuild, or set `CI=1` to force
+a fresh start.
 
-### After user setup
-- Run TypeScript + ESLint + Vitest.
-- Run production smoke tests against deployed URL.
-- Update PROGRESS.md with smoke test results.
+## M6-C — Three-tier availability confidence model (COMPLETE — 2026-11-24)
 
-### Next exact action
-Awaiting user to complete setup steps and provide Vercel deployment URL.
+### Objective
+Implement the three-tier availability confidence model (`verified` / `monitored` / `stale`) based on
+the `refresh_watermarks` watermark-based approach. All 10 user corrections applied, plus pre-deployment
+fix for coverage gap bug (see below).
+
+### Architecture
+
+**New module: `src/modules/catalog/freshness.ts`**
+- `computeConfidence(status, checkedAt, validUntil, watermark, config, now?, coverageSince?)` — pure function
+- `fetchProviderWatermarks(db, providerSlugs)` → `Map<string, ProviderWatermark>` where `ProviderWatermark = { processedThrough: Date; coverageSince: Date | null }`
+- `getFreshnessConfig()` — reads `AVAILABILITY_REFRESH_TTL_DAYS` (default 14) and `AVAILABILITY_CHANGE_FEED_TTL_DAYS` (default 7) from env
+- Decision logic (in priority order):
+  1. `status !== VERIFIED` → always `'stale'`
+  2. `valid_until <= now` → always `'stale'` (correction #4: known expiration overrides change-feed)
+  3. `checkedAt` within direct TTL → `'verified'`
+  4. Three conditions **all** required for `'monitored'`:
+     - `watermark` within feed TTL (< 7 days old)
+     - `watermark > checkedAt` (continuous coverage since initial observation)
+     - `coverageSince ≤ checkedAt + directTtlDays` (feed history started before direct TTL expired)
+  5. Otherwise → `'stale'`
+
+**Pre-deployment fix: coverage gap bug**
+
+The original two-condition 'monitored' model was broken for the scenario:
+_"60-day-old observation, 1-day-old watermark, but only 14 days of change-feed history."_
+
+With directTtlDays=14 and checkedAt=60 days ago, the gap [60d ago → 14d ago] was never queried by
+the feed. A REMOVED event in that window would have been missed. The two-condition model incorrectly
+returned 'monitored' for this case.
+
+Fix: third condition checks `coverageSince ≤ checkedAt + directTtlDays`.
+- threshold = 60 days ago + 14 days = 46 days ago
+- coverageSince = 14 days ago → 14 days ago ≤ 46 days ago? NO (14 is more recent than 46)
+- Condition fails → 'stale' ✓
+
+`coverageSince` = earliest `since` timestamp used in any completed cron run, stored in
+`refresh_watermarks.coverage_since`. Written on every `advanceWatermark` call via `LEAST()` — only
+moves backward. `null` → conservative 'stale' (no coverage established yet).
+
+**Migration: `supabase/migrations/0005_m6c_refresh.sql`** (7 steps total)
+- Step 1: `ingestion_jobs` column additions
+- Step 2: `api_request_log` table + RLS
+- Step 3: `api_budget_counters` table + RLS
+- Step 4: `explicit_expiry` column on `availability_observations`
+- Step 5: `refresh_watermarks (source, provider_slug, processed_through, coverage_since, updated_at)` + RLS
+- Step 6: Data migration — sets `explicit_expiry = TRUE` for rows where `valid_until` differs from synthetic TTL by >1 hour:
+  ```sql
+  UPDATE availability_observations
+  SET explicit_expiry = TRUE
+  WHERE valid_until IS NOT NULL
+    AND ABS(EXTRACT(EPOCH FROM (valid_until - checked_at)) - 7776000) > 3600;
+  ```
+- Step 6b: Backfill `coverage_since` for any existing watermark rows from ingestion job history
+- Step 7: RLS for `api_budget_counters`, `api_request_log`, `refresh_watermarks`
+
+**explicit_expiry migration heuristic — known limitations:**
+
+The heuristic identifies synthetic TTL fallback dates (checkedAt + 90 days = 7,776,000 seconds) by
+checking whether `valid_until - checked_at` differs from exactly 90 days by more than 1 hour.
+
+Limitations:
+1. **Ambiguous records within ±1 hour of synthetic TTL remain misclassified.** If MOTN provided an
+   `expiresOn` date that happened to fall within 1 hour of checkedAt+90d, it stays `explicit_expiry=FALSE`
+   even though the data is real. Estimated frequency: very low (1-hour window over 90-day synthetic value).
+2. **Pathological case: MOTN expiresOn exactly equals checkedAt+90d.** A license that coincidentally
+   expires exactly 90 days after ingestion would be classified as synthetic. This is a theoretical edge
+   case; no such records observed in the production catalog.
+3. **Multiple ingestion passes may produce inconsistent `valid_until`.** If a title was ingested twice
+   with different `checked_at` values but the same MOTN `expiresOn`, the second upsert's synthetic TTL
+   would differ from the first, so the net result for the final row is correct. However, intermediate
+   states (before the second upsert) may have been misclassified.
+4. **The heuristic is permanent.** Records not corrected by this migration will remain `explicit_expiry=FALSE`
+   until re-ingested. For the current catalog (~8K titles), this only affects titles with MOTN-provided
+   license dates that happened to pass within the ±1 hour tolerance window.
+
+Net impact on confidence model: `explicit_expiry=FALSE` rows pass `null` as `validUntil` to
+`computeConfidence`. This means the "valid_until expired" early-stale condition is skipped for those
+rows, making them more likely to show as 'verified' or 'monitored' than they should be. The worst-case
+effect is that a title shows as 'monitored' up to `directTtlDays` (14 days default) longer than its
+actual license expiration date. Acceptable for MVP; full re-ingest corrects this automatically.
+
+**New/modified ingestion modules:**
+- `src/modules/ingestion/watermarks.ts` — `getWatermark`, `advanceWatermark(db, source, slug, processedThrough, sinceDate)` (5-param signature; `sinceDate` written to `coverage_since` via `LEAST`)
+- `src/modules/ingestion/budget.ts` — `getMonthlyUsage`, `tryReserveRequest`, `currentBillingMonth`; MVCC-safe atomic counter via `UPDATE count+1 WHERE count < limit RETURNING count`
+- `src/modules/ingestion/refresh.ts` — `runIncrementalRefresh`, `runStalenessSweep`; passes `sinceDate` to `advanceWatermark`
+
+**Updated modules (consistent coverage_since across all surfaces):**
+- `src/modules/catalog/browse.ts` — `browseEligibleTitles` (list + detail + season-level), `getTitleDetail`
+- `src/modules/search/hybrid.ts` — `fetchTitleData`
+- `src/modules/search/lexical.ts` — `searchTitles`
+- `src/modules/interactions/service.ts` — `getWatchlistedTitles`
+
+All callers updated from `wm` (was `Date | null`) to `wm?.processedThrough ?? null` and `wm?.coverageSince ?? null`.
+
+**Deployment checklist corrections:**
+- `.github/workflows/refresh.yml` — cron schedule truly commented out; `NEXT_PUBLIC_SUPABASE_URL` added; `AVAILABILITY_CHANGE_FEED_TTL_DAYS` added
+- `scripts/run-refresh.ts` — `NEXT_PUBLIC_SUPABASE_URL` env validation
+- `.env.example` — both TTL vars documented with explanation
+
+### CI results (M6-C — final, 2026-11-24)
+- `npm run typecheck` — **CLEAN** (0 errors)
+- `npm run lint` — **CLEAN** (0 warnings, 0 errors)
+- `npm run test` — **437 passed / 12 skipped (6 integration RLS + 6 integration budget) / 0 failed** (30 test files)
+  - `src/modules/catalog/__tests__/freshness.test.ts` — **48 tests**, all pass (11 suites including 3 coverage-gap tests)
+  - `src/modules/ingestion/__tests__/budget.test.ts` — 8 tests, all pass
+  - `src/modules/ingestion/__tests__/watermarks.test.ts` — 8 tests, all pass (5-param `advanceWatermark` call fixed)
+  - `src/modules/ingestion/__tests__/refresh.test.ts` — 9 tests, all pass
+  - `tests/integration/rls.test.ts` — 6 skipped (require `DATABASE_URL_UNPOOLED`)
+  - `tests/integration/budget.test.ts` — 6 skipped (require `DATABASE_URL_UNPOOLED`)
+- `npm run build` — **SUCCESS** (22 routes, all compile)
+
+### Manual deployment checklist (do NOT apply to production without user approval)
+
+Before enabling the production cron:
+
+1. **Apply migration** — paste `supabase/migrations/0005_m6c_refresh.sql` into the Supabase SQL editor
+   (Dashboard → SQL Editor → New query), or run:
+   ```bash
+   psql "$DATABASE_URL_UNPOOLED" -f supabase/migrations/0005_m6c_refresh.sql
+   ```
+   The migration is idempotent (`IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`). Verify 7 steps complete
+   without errors. Confirm new tables exist:
+   ```sql
+   SELECT table_name FROM information_schema.tables
+   WHERE table_schema = 'public'
+     AND table_name IN ('api_budget_counters', 'api_request_log', 'refresh_watermarks');
+   -- expect 3 rows
+   ```
+
+2. **Verify explicit_expiry backfill** — after migration, check how many rows were classified:
+   ```sql
+   SELECT explicit_expiry, COUNT(*) FROM availability_observations
+   WHERE valid_until IS NOT NULL GROUP BY explicit_expiry;
+   -- explicit_expiry=TRUE: rows with real MOTN expiry dates
+   -- explicit_expiry=FALSE: rows where valid_until was synthetic TTL (checkedAt+90d)
+   ```
+
+3. **Configure GitHub secrets** (Settings → Secrets and variables → Actions):
+   - `DATABASE_URL` — Supabase transaction pooler URL (port 6543, with `?pgbouncer=true`)
+   - `DATABASE_URL_UNPOOLED` — Direct connection URL (port 5432; session-scoped advisory lock)
+   - `MOTN_API_KEY` — Movie of the Night API key
+   - `SUPABASE_SERVICE_ROLE_KEY` — Auth admin for orphan deletion cleanup
+   - `NEXT_PUBLIC_SUPABASE_URL` — Supabase project URL (required by admin client)
+
+4. **Verify MOTN billing reset date** — The budget is tracked by UTC calendar month (`currentBillingMonth()`).
+   Confirm with MOTN support that their billing actually resets on the 1st of the month UTC. If not,
+   adjust `currentBillingMonth()` in `src/modules/ingestion/budget.ts`.
+
+5. **Manual test run** — Trigger `workflow_dispatch` on `.github/workflows/refresh.yml` and confirm:
+   - Exit code 0
+   - Budget counter incremented in `api_budget_counters` (check via Supabase table editor)
+   - `refresh_watermarks` row written for each provider with a valid `processed_through` and `coverage_since`
+   - No `staleWatermark` warnings in the run logs (or confirm they are expected for first run)
+
+6. **Enable cron** — Only after steps 1–5: uncomment the `schedule:` block in `.github/workflows/refresh.yml`:
+   ```yaml
+   on:
+     schedule:
+       - cron: "0 2 * * *"
+     workflow_dispatch:
+   ```
+
+7. **Verify Vercel env vars** — Confirm `DATABASE_URL` (transaction pooler) is set in Vercel runtime.
+   `DATABASE_URL_UNPOOLED` must NOT be in Vercel runtime (direct connection; dev only).
+   Run the production readiness check: `GET https://where-to-watch-delta.vercel.app/api/ready`
+   Expect `{"status":"ok","db":true,"auth":true}`.
+
+8. **Monitor first automated cron run** — After the first scheduled run at 02:00 UTC:
+   - Check GitHub Actions run logs
+   - Verify `refresh_watermarks.coverage_since` is populated for all 4 providers
+   - After `directTtlDays` (14 days) of continuous cron runs, all verified+current observations should
+     upgrade from 'stale' → 'monitored' in the UI confidence badges

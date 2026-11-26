@@ -29,6 +29,7 @@ import {
   BudgetTracker,
   DEFAULT_REQUEST_BUDGET,
 } from "../src/modules/ingestion/worker";
+import { reserveRequest, currentBillingMonth } from "../src/modules/ingestion/budget";
 
 async function main() {
   // ── 1. Env validation ────────────────────────────────────────────────────
@@ -91,6 +92,7 @@ async function main() {
   // ── 5. Run ingestion ────────────────────────────────────────────────────
 
   const budget = new BudgetTracker(budgetUsed, budgetLimit);
+  budget.asyncConsume = () => reserveRequest(db, null, "movie_of_the_night", "manual", currentBillingMonth());
   const startTime = Date.now();
 
   const result = await runCatalogIngest(db, adapter, providerIdMap, budget);

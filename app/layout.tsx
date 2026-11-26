@@ -28,7 +28,7 @@ export default async function RootLayout({
           Skip to main content
         </a>
         <ProviderProvider initialSlugs={selectedSlugs}>
-          <AppHeader selectedSlugs={selectedSlugs} country="IL" />
+          <AppHeader country="IL" />
           <main id="main-content" className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
             {children}
           </main>

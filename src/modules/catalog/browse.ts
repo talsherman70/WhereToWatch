@@ -20,6 +20,12 @@ import {
   titles,
   userTitleStates,
 } from "../../lib/db/schema";
+import {
+  computeConfidence,
+  fetchProviderWatermarks,
+  getFreshnessConfig,
+  type AvailabilityConfidence,
+} from "./freshness";
 
 // ── Cursor ─────────────────────────────────────────────────────────────────
 
@@ -70,6 +76,13 @@ export interface TitleAvailabilityItem {
   status: "VERIFIED" | "STALE";
   scope: "TITLE" | "SEASON";
   checkedAt: Date;
+  /**
+   * Three-tier freshness confidence (M6-C, correction #1).
+   * 'verified'  — Directly observed within the direct TTL.
+   * 'monitored' — Change-feed confirmed still present (no REMOVED event) within the feed TTL.
+   * 'stale'     — Neither condition satisfied; show with explicit warning.
+   */
+  confidence: AvailabilityConfidence;
 }
 
 export interface TitleListItem {
@@ -104,6 +117,7 @@ export interface SeasonAvailabilityItem {
   validUntil: Date | null;
   deepLink: string | null;
   fallbackLink: string | null;
+  confidence: AvailabilityConfidence;
 }
 
 export interface SeasonDetail {
@@ -126,6 +140,7 @@ export interface TitleAvailabilityDetail {
   deepLink: string | null;
   fallbackLink: string | null;
   tierNote: string | null;
+  confidence: AvailabilityConfidence;
 }
 
 export interface TitleDetailItem extends TitleListItem {
@@ -271,6 +286,8 @@ export async function browseEligibleTitles(
       status: availabilityObservations.status,
       scope: availabilityObservations.scope,
       checkedAt: availabilityObservations.checkedAt,
+      validUntil: availabilityObservations.validUntil,
+      explicitExpiry: availabilityObservations.explicitExpiry,
     })
     .from(availabilityObservations)
     .innerJoin(providers, eq(providers.id, availabilityObservations.providerId))
@@ -283,6 +300,11 @@ export async function browseEligibleTitles(
         inArray(availabilityObservations.providerId, providerIds),
       ),
     );
+
+  // Fetch change-feed watermarks for confidence computation
+  const providerSlugs = [...new Set(availRows.map((a) => a.providerSlug))];
+  const watermarkMap = await fetchProviderWatermarks(db, providerSlugs);
+  const freshnessConfig = getFreshnessConfig();
 
   // Group by titleId
   const genresByTitle = new Map<string, string[]>();
@@ -299,12 +321,22 @@ export async function browseEligibleTitles(
     const existing = byProvider.get(a.providerId);
     // Prefer VERIFIED over STALE for the same provider
     if (!existing || (existing.status === "STALE" && a.status === "VERIFIED")) {
+      const wm = watermarkMap.get(a.providerSlug) ?? null;
       byProvider.set(a.providerId, {
         providerId: a.providerId,
         providerSlug: a.providerSlug,
         status: a.status as "VERIFIED" | "STALE",
         scope: a.scope as "TITLE" | "SEASON",
         checkedAt: a.checkedAt,
+        confidence: computeConfidence(
+          a.status as "VERIFIED" | "STALE",
+          a.checkedAt,
+          a.explicitExpiry ? a.validUntil : null,
+          wm?.processedThrough ?? null,
+          freshnessConfig,
+          new Date(),
+          wm?.coverageSince ?? null,
+        ),
       });
     }
     availByTitle.set(a.titleId, byProvider);
@@ -387,6 +419,7 @@ export async function getTitleDetail(
       status: availabilityObservations.status,
       checkedAt: availabilityObservations.checkedAt,
       validUntil: availabilityObservations.validUntil,
+      explicitExpiry: availabilityObservations.explicitExpiry,
       deepLink: availabilityObservations.deepLink,
       fallbackLink: availabilityObservations.fallbackLink,
       tierNote: availabilityObservations.tierNote,
@@ -416,11 +449,17 @@ export async function getTitleDetail(
     .where(eq(seasons.titleId, titleId))
     .orderBy(seasons.seasonNumber);
 
+  // Fetch change-feed watermarks for confidence computation
+  const detailProviderSlugs = [...new Set(obsRows.map((o) => o.providerSlug))];
+  const detailWatermarkMap = await fetchProviderWatermarks(db, detailProviderSlugs);
+  const detailFreshnessConfig = getFreshnessConfig();
+
   // Build title-level availability (scope = TITLE, deduplicated by provider)
   const titleObsMap = new Map<string, TitleAvailabilityDetail>();
   const seasonObsMap = new Map<string, TitleAvailabilityDetail[]>();
 
   for (const obs of obsRows) {
+    const wm = detailWatermarkMap.get(obs.providerSlug) ?? null;
     const item: TitleAvailabilityDetail = {
       providerId: obs.providerId,
       providerSlug: obs.providerSlug,
@@ -432,6 +471,15 @@ export async function getTitleDetail(
       deepLink: obs.deepLink,
       fallbackLink: obs.fallbackLink,
       tierNote: obs.tierNote,
+      confidence: computeConfidence(
+        obs.status as "VERIFIED" | "STALE",
+        obs.checkedAt,
+        obs.explicitExpiry ? obs.validUntil : null,
+        wm?.processedThrough ?? null,
+        detailFreshnessConfig,
+        new Date(),
+        wm?.coverageSince ?? null,
+      ),
     };
 
     if (obs.scope === "TITLE") {
@@ -460,6 +508,7 @@ export async function getTitleDetail(
       validUntil: o.validUntil,
       deepLink: o.deepLink,
       fallbackLink: o.fallbackLink,
+      confidence: o.confidence,
     })),
   }));
 
@@ -470,6 +519,7 @@ export async function getTitleDetail(
     status: o.status,
     scope: o.scope,
     checkedAt: o.checkedAt,
+    confidence: o.confidence,
   }));
 
   // If no title-level obs, synthesize from season obs for providers with any season
@@ -484,6 +534,15 @@ export async function getTitleDetail(
           status: obs.status as "VERIFIED" | "STALE",
           scope: "SEASON",
           checkedAt: obs.checkedAt,
+          confidence: computeConfidence(
+            obs.status as "VERIFIED" | "STALE",
+            obs.checkedAt,
+            obs.explicitExpiry ? obs.validUntil : null,
+            detailWatermarkMap.get(obs.providerSlug)?.processedThrough ?? null,
+            detailFreshnessConfig,
+            new Date(),
+            detailWatermarkMap.get(obs.providerSlug)?.coverageSince ?? null,
+          ),
         });
       }
     }
