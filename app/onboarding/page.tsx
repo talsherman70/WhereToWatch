@@ -9,12 +9,12 @@
  */
 
 import { cookies } from "next/headers";
+import { Sparkles } from "lucide-react";
 import { getDb } from "../../src/lib/db";
 import { getActiveProviders } from "../../src/modules/profiles/service";
 import { parseGuestProviderCookie, GUEST_PROVIDERS_COOKIE } from "../../src/lib/guest-context";
 import { ProviderSelector } from "../../src/components/providers/ProviderSelector";
 
-// Static coverage notes per provider
 const COVERAGE_NOTES: Record<string, string | null> = {
   apple:
     "Series coverage is comprehensive. Movie coverage is limited — only Apple TV+ originals and select titles are included.",
@@ -36,20 +36,21 @@ export default async function OnboardingPage() {
   const isEditing = existingSlugs.length > 0;
 
   return (
-    <div className="mx-auto max-w-2xl py-12 text-center">
-      <h1 className="text-3xl font-bold tracking-tight text-gray-100">
-        {isEditing ? "Edit your streaming services" : "Welcome to WhereToWatch"}
-      </h1>
-      <p className="mt-3 text-gray-400">
-        {isEditing
-          ? "Select the services you want to browse."
-          : "Select the streaming services you subscribe to in Israel."}
+    <div className="mx-auto max-w-2xl px-4 py-16 text-center md:px-8">
+      <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-secondary px-3 py-1 text-xs font-semibold text-muted-foreground">
+        <Sparkles className="h-3.5 w-3.5 text-ai" aria-hidden="true" />
+        Streaming discovery for Israel
       </p>
-      <p className="mt-1 text-sm text-gray-500">
-        Your selection is saved locally. No account required.
+      <h1 className="font-display text-5xl tracking-tight md:text-6xl">
+        {isEditing ? "Edit services" : "Pick your services"}
+      </h1>
+      <p className="mt-3 text-muted-foreground">
+        {isEditing
+          ? "Update the services you want to browse."
+          : "Select the streaming services you subscribe to in Israel. We&apos;ll show only titles available on your plan."}
       </p>
 
-      <div className="mt-10">
+      <div className="mt-12">
         <ProviderSelector
           providers={providers}
           preSelectedSlugs={existingSlugs}
@@ -57,8 +58,7 @@ export default async function OnboardingPage() {
         />
       </div>
 
-      {/* Apple coverage disclaimer */}
-      <p className="mt-8 text-xs text-gray-500">
+      <p className="mt-6 text-xs text-muted-foreground">
         Note: Apple TV+ movie coverage is limited — only series and select originals are
         indexed. Rent/buy titles from the iTunes Store are excluded.
       </p>

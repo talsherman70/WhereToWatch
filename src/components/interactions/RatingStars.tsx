@@ -8,6 +8,8 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
+import { Star } from "lucide-react";
+import { cn } from "@/lib/utils";
 
 interface RatingStarsProps {
   titleId: string;
@@ -33,15 +35,10 @@ export function RatingStars({ titleId, initialStars, userId }: RatingStarsProps)
     return (
       <Link
         href="/auth/sign-in"
-        className={[
-          "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-          "bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-gray-100",
-          "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500",
-        ].join(" ")}
+        className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground"
         aria-label="Sign in to rate this title"
       >
-        <span aria-hidden="true">★</span>
-        Sign in to rate
+        <Star className="h-4 w-4" aria-hidden="true" /> Sign in to rate
       </Link>
     );
   }
@@ -51,7 +48,6 @@ export function RatingStars({ titleId, initialStars, userId }: RatingStarsProps)
   function handleClick(value: 1 | 2 | 3 | 4 | 5) {
     startTransition(async () => {
       if (stars === value) {
-        // clicking the current star removes the rating
         setStars(null);
         try {
           const res = await fetch(`/api/me/titles/${titleId}/rating`, { method: "DELETE" });
@@ -78,7 +74,7 @@ export function RatingStars({ titleId, initialStars, userId }: RatingStarsProps)
 
   return (
     <div
-      className="flex items-center gap-0.5"
+      className="flex items-center gap-1"
       onMouseLeave={() => setHovered(null)}
       aria-label={stars ? `Rated ${stars} out of 5 stars` : "Rate this title"}
     >
@@ -89,19 +85,21 @@ export function RatingStars({ titleId, initialStars, userId }: RatingStarsProps)
           onMouseEnter={() => setHovered(value)}
           disabled={isPending}
           aria-label={STAR_LABELS[value]}
-          className={[
-            "text-2xl leading-none transition-colors focus-visible:outline-none",
-            display >= value ? "text-yellow-400" : "text-gray-600",
-            isPending ? "opacity-60 cursor-not-allowed" : "hover:text-yellow-300 cursor-pointer",
-          ]
-            .filter(Boolean)
-            .join(" ")}
+          className={cn(
+            "transition-colors focus-visible:outline-none",
+            display >= value ? "text-primary" : "text-muted",
+            isPending ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:text-primary/80",
+          )}
         >
-          ★
+          <Star
+            className="h-6 w-6"
+            aria-hidden="true"
+            fill={display >= value ? "currentColor" : "none"}
+          />
         </button>
       ))}
       {stars !== null && (
-        <span className="ml-1.5 text-sm text-gray-400">{stars}/5</span>
+        <span className="ml-1 text-sm text-muted-foreground">{stars}/5</span>
       )}
     </div>
   );

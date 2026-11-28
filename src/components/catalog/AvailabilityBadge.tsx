@@ -1,16 +1,20 @@
 /**
  * AvailabilityBadge — small coloured pill showing a provider name and
  * an optional stale indicator.
+ *
+ * Used in legacy TitleCard; prefer ProviderGlyph for new UIs.
  */
 
+import { cn } from "@/lib/utils";
+
 const PROVIDER_COLORS: Record<string, string> = {
-  netflix: "bg-red-900/60 text-red-300 border-red-700",
-  prime: "bg-cyan-900/60 text-cyan-300 border-cyan-700",
-  apple: "bg-blue-900/60 text-blue-300 border-blue-700",
-  hbo: "bg-purple-900/60 text-purple-300 border-purple-700",
+  netflix: "bg-provider-netflix/20 text-provider-netflix border-provider-netflix/40",
+  prime: "bg-provider-prime/20 text-provider-prime border-provider-prime/40",
+  apple: "bg-provider-appletv/20 text-provider-appletv border-provider-appletv/40",
+  hbo: "bg-provider-hbomax/20 text-provider-hbomax border-provider-hbomax/40",
 };
 
-const DEFAULT_COLOR = "bg-gray-800 text-gray-300 border-gray-700";
+const DEFAULT_COLOR = "bg-secondary text-secondary-foreground border-border";
 
 interface Props {
   providerSlug: string;
@@ -23,7 +27,10 @@ export function AvailabilityBadge({ providerSlug, displayName, status, warning }
   const color = PROVIDER_COLORS[providerSlug] ?? DEFAULT_COLOR;
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-medium ${color}`}
+      className={cn(
+        "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs font-medium",
+        color,
+      )}
       title={warning}
     >
       {displayName}

@@ -8,6 +8,8 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
+import { Bookmark, BookmarkCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
 
 interface WatchlistButtonProps {
   titleId: string;
@@ -22,58 +24,45 @@ export function WatchlistButton({ titleId, initialWatchlisted, userId }: Watchli
 
   if (!userId) {
     return (
-      <Link
-        href="/auth/sign-in"
-        className={[
-          "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-          "bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-gray-100",
-          "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500",
-        ].join(" ")}
-        aria-label="Sign in to add to watchlist"
-      >
-        <span aria-hidden="true">+</span>
-        Watchlist
-      </Link>
+      <Button asChild size="lg" variant="outline">
+        <Link href="/auth/sign-in" aria-label="Sign in to add to watchlist">
+          <Bookmark className="h-4 w-4" aria-hidden="true" /> Sign in to save
+        </Link>
+      </Button>
     );
   }
 
   function toggle() {
     startTransition(async () => {
       const next = !watchlisted;
-      setWatchlisted(next); // optimistic
+      setWatchlisted(next);
       try {
         const res = await fetch(`/api/me/titles/${titleId}/state`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ watchlisted: next }),
         });
-        if (!res.ok) {
-          setWatchlisted(!next); // rollback
-        }
+        if (!res.ok) setWatchlisted(!next);
       } catch {
-        setWatchlisted(!next); // rollback
+        setWatchlisted(!next);
       }
     });
   }
 
   return (
-    <button
+    <Button
+      size="lg"
       onClick={toggle}
       disabled={isPending}
+      aria-pressed={watchlisted}
       aria-label={watchlisted ? "Remove from watchlist" : "Add to watchlist"}
-      className={[
-        "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-        "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2",
-        watchlisted
-          ? "bg-indigo-600 text-white hover:bg-indigo-700 focus-visible:outline-indigo-600"
-          : "bg-gray-700 text-gray-100 hover:bg-gray-600 focus-visible:outline-gray-500",
-        isPending ? "opacity-60 cursor-not-allowed" : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
     >
-      <span aria-hidden="true">{watchlisted ? "✓" : "+"}</span>
-      {watchlisted ? "In Watchlist" : "Watchlist"}
-    </button>
+      {watchlisted ? (
+        <BookmarkCheck className="h-4 w-4" aria-hidden="true" />
+      ) : (
+        <Bookmark className="h-4 w-4" aria-hidden="true" />
+      )}
+      {watchlisted ? "In Watchlist" : "Add to Watchlist"}
+    </Button>
   );
 }

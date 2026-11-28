@@ -8,13 +8,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { TitleCard, type TitleCardData } from "./TitleCard";
 import { TitleGridSkeleton } from "./TitleSkeleton";
+import { Button } from "@/components/ui/button";
 
 interface Props {
   initialItems: TitleCardData[];
   initialNextCursor: string | null;
   providerSlugs: string;
   country: string;
-  fetchUrl: string; // base URL with all params except cursor
+  fetchUrl: string;
 }
 
 export function TitleGrid({
@@ -29,7 +30,6 @@ export function TitleGrid({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Reset when fetchUrl changes (filter change)
   useEffect(() => {
     setItems(initialItems);
     setNextCursor(initialNextCursor);
@@ -58,13 +58,13 @@ export function TitleGrid({
   }, [fetchUrl, nextCursor, loading]);
 
   if (items.length === 0 && !loading) {
-    return null; // Let parent show EmptyState
+    return null;
   }
 
   return (
     <div>
       <div
-        className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
+        className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5"
         aria-label="Title results"
       >
         {items.map((title) => (
@@ -73,7 +73,7 @@ export function TitleGrid({
       </div>
 
       {error && (
-        <p className="mt-4 text-center text-sm text-red-400" role="alert">
+        <p className="mt-4 text-center text-sm text-destructive" role="alert">
           {error}
         </p>
       )}
@@ -85,14 +85,10 @@ export function TitleGrid({
       )}
 
       {nextCursor && !loading && (
-        <div className="mt-8 flex justify-center">
-          <button
-            type="button"
-            onClick={() => void loadMore()}
-            className="rounded-lg bg-gray-800 px-6 py-2.5 text-sm font-medium text-gray-200 hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-          >
+        <div className="mt-10 flex justify-center">
+          <Button variant="outline" size="lg" onClick={() => void loadMore()}>
             Load more
-          </button>
+          </Button>
         </div>
       )}
     </div>
