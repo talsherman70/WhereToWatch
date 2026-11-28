@@ -56,7 +56,7 @@ export default async function RootLayout({
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    Availability data by Movie of the Night
+                    Streaming Availability API by Movie of the Night
                   </a>
                   . Coverage is not exhaustive — Apple TV+ movie data is incomplete.
                 </p>

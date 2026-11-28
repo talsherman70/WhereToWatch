@@ -260,7 +260,7 @@ export default async function TitleDetailPage({ params, searchParams }: PageProp
                       className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
                     >
                       <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                      Watch
+                      Watch now
                     </a>
                   ) : a.fallbackLink ? (
                     <a

@@ -121,8 +121,9 @@ export default async function SearchPage({ searchParams }: PageProps) {
         )}
         {result.items.length > 0 && (
           <span className="text-muted-foreground">
+            Results for &ldquo;{query}&rdquo; &mdash;{" "}
             {result.items.length}{result.hasMore ? "+" : ""}{" "}
-            {result.items.length === 1 ? "title" : "titles"} for &ldquo;{query}&rdquo;
+            {result.items.length === 1 ? "title" : "titles"}
           </span>
         )}
       </div>

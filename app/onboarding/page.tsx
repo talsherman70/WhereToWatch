@@ -42,12 +42,12 @@ export default async function OnboardingPage() {
         Streaming discovery for Israel
       </p>
       <h1 className="font-display text-5xl tracking-tight md:text-6xl">
-        {isEditing ? "Edit services" : "Pick your services"}
+        {isEditing ? "Edit services" : "Welcome to WhereToWatch"}
       </h1>
       <p className="mt-3 text-muted-foreground">
         {isEditing
           ? "Update the services you want to browse."
-          : "Select the streaming services you subscribe to in Israel. We&apos;ll show only titles available on your plan."}
+          : "Pick the streaming services you subscribe to in Israel. We'll show only titles available on your plan."}
       </p>
 
       <div className="mt-12">
@@ -57,11 +57,6 @@ export default async function OnboardingPage() {
           redirectTo="/"
         />
       </div>
-
-      <p className="mt-6 text-xs text-muted-foreground">
-        Note: Apple TV+ movie coverage is limited — only series and select originals are
-        indexed. Rent/buy titles from the iTunes Store are excluded.
-      </p>
     </div>
   );
 }

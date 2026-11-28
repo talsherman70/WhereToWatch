@@ -73,7 +73,7 @@ export function AppHeaderNav({ country }: Props) {
 
       {/* Search bar (shown when providers selected) */}
       {selectedSlugs.length > 0 && (
-        <div className="hidden flex-1 md:block">
+        <div className="flex-1">
           <Suspense fallback={<div className="h-9 animate-pulse rounded-lg bg-secondary" />}>
             <SearchBar providerSlugs={providerSlugsParam} country={country} />
           </Suspense>
@@ -85,8 +85,8 @@ export function AppHeaderNav({ country }: Props) {
         {selectedSlugs.length > 0 ? (
           <Link
             href="/onboarding"
-            className="hidden items-center gap-2 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground sm:flex"
-            aria-label="Manage your services"
+            className="flex items-center gap-2 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+            aria-label="Edit services"
           >
             <span className="flex items-center gap-0.5">
               {selectedSlugs.map((slug) => (
