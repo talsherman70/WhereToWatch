@@ -18,6 +18,9 @@ function buildSecurityHeaders(): { key: string; value: string }[] {
     // Content Security Policy
     // Notes:
     //   script-src 'unsafe-inline': required by Next.js App Router inline hydration scripts.
+    //   script-src 'unsafe-eval' (dev only): Next.js dev server uses webpack's eval devtool
+    //     for fast source maps — every module is wrapped in eval(). Production builds do not
+    //     use eval; omitting this in production keeps the CSP strict where it matters.
     //   style-src 'unsafe-inline': required by Tailwind CSS utility classes applied at runtime.
     //   connect-src *.supabase.co: Supabase Auth + DB connections (anon key, SSR cookies).
     //   img-src cdn.movieofthenight.com: MOTN CDN for poster/backdrop images.
@@ -25,7 +28,7 @@ function buildSecurityHeaders(): { key: string; value: string }[] {
       key: "Content-Security-Policy",
       value: [
         "default-src 'self'",
-        "script-src 'self' 'unsafe-inline'",
+        `script-src 'self' 'unsafe-inline'${isLocalhost ? " 'unsafe-eval'" : ""}`,
         "style-src 'self' 'unsafe-inline'",
         "img-src 'self' data: blob: https://cdn.movieofthenight.com",
         "font-src 'self'",
