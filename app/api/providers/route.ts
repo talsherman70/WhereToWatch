@@ -29,7 +29,9 @@ export async function GET() {
       coverageNote: COVERAGE_NOTES[p.slug] ?? null,
     }));
 
-    return NextResponse.json({ providers });
+    return NextResponse.json({ providers }, {
+      headers: { "Cache-Control": "public, s-maxage=86400, stale-while-revalidate=86400" },
+    });
   } catch (err) {
     console.error("[GET /api/providers]", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

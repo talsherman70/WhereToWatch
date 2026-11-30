@@ -277,85 +277,79 @@ export async function buildHomepageSections(
     ...Array.from(shownTitleIds),
   ];
 
-  // ── Section 1: Recommended for You ──────────────────────────────────────
-  {
-    let candidates: AnnCandidate[] = [];
-    let explanation: string;
-    let isPersonalized = false;
+  // ── Sections 1 + 2: fetch candidates in parallel ─────────────────────────
+  // Both sections use only `excludedIds` (from DB, already computed above) so
+  // their candidate queries are independent and can run concurrently.
+  const preferredGenreIds = genrePrefs.map((g) => g.genreId);
 
-    if (tasteVectors?.positive && tasteVectors.isWarm) {
-      // Warm start: ANN with taste vector
-      const rawCandidates = await fetchAnnCandidates(db, {
-        posVec: tasteVectors.positive,
-        negVec: tasteVectors.negative,
-        providerIds,
-        countryCode,
-        excludedIds: allExcluded(),
-        limit: limit * 2, // over-fetch for diversification
-      });
+  const [s1Candidates, s2Candidates] = await Promise.all([
+    // Section 1 candidate path
+    (async (): Promise<{ candidates: AnnCandidate[]; explanation: string; isPersonalized: boolean }> => {
+      if (tasteVectors?.positive && tasteVectors.isWarm) {
+        const rawCandidates = await fetchAnnCandidates(db, {
+          posVec: tasteVectors.positive,
+          negVec: tasteVectors.negative,
+          providerIds,
+          countryCode,
+          excludedIds,
+          limit: limit * 2,
+        });
+        const genreMap = await buildGenreMap(db, rawCandidates.map((c) => c.titleId));
+        return {
+          candidates: diversify(rawCandidates, genreMap, 3).slice(0, limit),
+          explanation: "Based on your ratings and watchlist",
+          isPersonalized: true,
+        };
+      } else {
+        const candidates = await fetchColdStartCandidates(db, {
+          providerIds,
+          countryCode,
+          excludedIds,
+          preferredGenreIds,
+          limit,
+        });
+        return {
+          candidates,
+          explanation: preferredGenreIds.length > 0 ? "Based on your selected genres" : "Top rated on your services",
+          isPersonalized: false,
+        };
+      }
+    })(),
+    // Section 2 candidate path
+    fetchTrendingCandidates(db, { providerIds, countryCode, excludedIds, limit }),
+  ]);
 
-      // Build genre map for diversification
-      const genreMap = await buildGenreMap(
-        db,
-        rawCandidates.map((c) => c.titleId),
-      );
-      candidates = diversify(rawCandidates, genreMap, 3).slice(0, limit);
-      explanation = "Based on your ratings and watchlist";
-      isPersonalized = true;
-    } else {
-      // Cold start: genre preferences or popularity
-      const preferredGenreIds = genrePrefs.map((g) => g.genreId);
-      candidates = await fetchColdStartCandidates(db, {
-        providerIds,
-        countryCode,
-        excludedIds: allExcluded(),
-        preferredGenreIds,
-        limit,
-      });
+  // Deduplicate S2 against S1 (preserving UX: same title won't appear in both sections)
+  const s1TitleIdSet = new Set(s1Candidates.candidates.map((c) => c.titleId));
+  const s2CandidatesDeduped = s2Candidates.filter((c) => !s1TitleIdSet.has(c.titleId));
 
-      explanation =
-        genrePrefs.length > 0
-          ? "Based on your selected genres"
-          : "Top rated on your services";
-    }
+  // Fetch title data for sections 1 and 2 in parallel
+  const s1TitleIds = s1Candidates.candidates.map((c) => c.titleId);
+  const s2TitleIds = s2CandidatesDeduped.map((c) => c.titleId);
 
-    const titleIds = candidates.map((c) => c.titleId);
-    const items = await fetchTitleData(db, titleIds, providerIds, countryCode);
+  const [s1Items, s2Items] = await Promise.all([
+    fetchTitleData(db, s1TitleIds, providerIds, countryCode),
+    fetchTitleData(db, s2TitleIds, providerIds, countryCode),
+  ]);
 
-    for (const id of titleIds) shownTitleIds.add(id);
+  for (const id of s1TitleIds) shownTitleIds.add(id);
+  for (const id of s2TitleIds) shownTitleIds.add(id);
 
-    sections.push({
-      id: "recommended_for_you",
-      title: "Recommended for You",
-      explanation,
-      items,
-      isPersonalized,
-    });
-  }
+  sections.push({
+    id: "recommended_for_you",
+    title: "Recommended for You",
+    explanation: s1Candidates.explanation,
+    items: s1Items,
+    isPersonalized: s1Candidates.isPersonalized,
+  });
 
-  // ── Section 2: Trending on Your Services ────────────────────────────────
-  {
-    const candidates = await fetchTrendingCandidates(db, {
-      providerIds,
-      countryCode,
-      excludedIds: allExcluded(),
-      limit,
-    });
-
-    const titleIds = candidates.map((c) => c.titleId);
-    const items = await fetchTitleData(db, titleIds, providerIds, countryCode);
-
-    for (const id of titleIds) shownTitleIds.add(id);
-
-    sections.push({
-      id: "trending",
-      title: "Top Rated on Your Services",
-      explanation:
-        "Highest-rated titles available on your streaming services",
-      items,
-      isPersonalized: false,
-    });
-  }
+  sections.push({
+    id: "trending",
+    title: "Top Rated on Your Services",
+    explanation: "Highest-rated titles available on your streaming services",
+    items: s2Items,
+    isPersonalized: false,
+  });
 
   // ── Section 3: Because You Liked [Title] ────────────────────────────────
   if (tasteVectors?.anchorTitleId && tasteVectors.anchorTitleName) {

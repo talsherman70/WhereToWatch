@@ -8,6 +8,11 @@
  * FR-001: guests must select >=1 provider before browsing.
  * Checkpoint D: authenticated users without active filters see personalized
  * recommendation sections instead of the flat browse grid.
+ *
+ * Performance: the page shell (hero) renders immediately via RSC streaming.
+ * Heavy data fetches (titles / recommendation sections) are deferred into
+ * async server components wrapped in Suspense boundaries so the browser
+ * receives the hero HTML before any DB query completes.
  */
 
 import Link from "next/link";
@@ -21,7 +26,7 @@ import { getAuthUserId } from "../src/lib/api-helpers";
 import { resolveProviderSlugsToIds } from "../src/modules/profiles/service";
 import {
   browseEligibleTitles,
-  getActiveGenres,
+  getActiveGenresCached,
   type TitleListItem,
 } from "../src/modules/catalog/browse";
 import { buildHomepageSections } from "../src/modules/recommendations/sections";
@@ -38,6 +43,168 @@ const PAGE_LIMIT = 20;
 interface PageProps {
   searchParams: Promise<{ type?: string; genre?: string }>;
 }
+
+// ── Streaming content components ────────────────────────────────────────────
+// These are async server components deferred behind Suspense boundaries so
+// the hero renders before any slow DB query blocks the HTML stream.
+
+interface BrowseContentProps {
+  providerIds: string[];
+  userId: string | null;
+  type: "MOVIE" | "SERIES" | undefined;
+  genreSlug: string | undefined;
+  providerSlugsParam: string;
+}
+
+async function BrowseContent({
+  providerIds,
+  userId,
+  type,
+  genreSlug,
+  providerSlugsParam,
+}: BrowseContentProps) {
+  const db = getDb();
+  const [browseResult, genres] = await Promise.all([
+    browseEligibleTitles(db, {
+      providerIds,
+      countryCode: DEFAULT_COUNTRY,
+      type,
+      genreSlug,
+      limit: PAGE_LIMIT,
+      hiddenByUser: userId ?? undefined,
+    }),
+    getActiveGenresCached([...providerIds].sort(), DEFAULT_COUNTRY),
+  ]);
+
+  const baseParams = new URLSearchParams({
+    providers: providerSlugsParam,
+    country: DEFAULT_COUNTRY,
+    limit: String(PAGE_LIMIT),
+  });
+  if (type) baseParams.set("type", type);
+  if (genreSlug) baseParams.set("genre", genreSlug);
+  const fetchUrl = `/api/titles?${baseParams.toString()}`;
+
+  const serializedItems: TitleCardData[] = browseResult.items.map(serializeTitle);
+
+  return (
+    <>
+      <div className="sticky top-16 z-30 -mx-4 border-b border-border/60 bg-background/80 px-4 py-3 backdrop-blur-xl md:-mx-8 md:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-2xl">
+            {type === "MOVIE" ? "Movies" : type === "SERIES" ? "Series" : "Browse"}
+          </h2>
+          <BrowseFilters genres={genres} />
+        </div>
+      </div>
+
+      {serializedItems.length === 0 ? (
+        <div className="py-8">
+          <EmptyState
+            heading="No titles found"
+            body={
+              genreSlug
+                ? "No titles match the selected genre for your subscriptions. Try a different genre or remove the filter."
+                : "No titles found for your selected subscriptions. Try adjusting your service selection."
+            }
+            actionHref="/onboarding"
+            actionLabel="Change subscriptions"
+          />
+        </div>
+      ) : (
+        <div className="py-6">
+          <TitleGrid
+            initialItems={serializedItems}
+            initialNextCursor={browseResult.nextCursor}
+            providerSlugs={providerSlugsParam}
+            country={DEFAULT_COUNTRY}
+            fetchUrl={fetchUrl}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+interface RecommendationsContentProps {
+  userId: string;
+  providerIds: string[];
+  providerSlugsParam: string;
+}
+
+async function RecommendationsContent({
+  userId,
+  providerIds,
+  providerSlugsParam,
+}: RecommendationsContentProps) {
+  const db = getDb();
+  const [sections, genreList] = await Promise.all([
+    buildHomepageSections(db, {
+      userId,
+      providerIds,
+      countryCode: DEFAULT_COUNTRY,
+      limit: PAGE_LIMIT,
+    }),
+    getActiveGenresCached([...providerIds].sort(), DEFAULT_COUNTRY),
+  ]);
+
+  const hasAnySections = sections.some((s) => s.items.length > 0);
+
+  return (
+    <>
+      <div className="sticky top-16 z-30 -mx-4 border-b border-border/60 bg-background/80 px-4 py-3 backdrop-blur-xl md:-mx-8 md:px-8">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-2xl">For You</h2>
+          <BrowseFilters genres={genreList} />
+        </div>
+      </div>
+
+      {!hasAnySections ? (
+        <div className="py-8">
+          <EmptyState
+            heading="No recommendations yet"
+            body="Rate or save some titles to get personalized recommendations."
+            actionHref="/onboarding"
+            actionLabel="Change subscriptions"
+          />
+        </div>
+      ) : (
+        <div>
+          {sections.map((section) =>
+            section.items.length > 0 ? (
+              <RecommendationSection
+                key={section.id}
+                id={section.id}
+                title={section.title}
+                explanation={section.explanation}
+                items={section.items.map(serializeTitle)}
+                providerSlugs={providerSlugsParam}
+                country={DEFAULT_COUNTRY}
+              />
+            ) : null,
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+// ── Content skeleton shown while async content is streaming ─────────────────
+
+function ContentSkeleton() {
+  return (
+    <>
+      <div className="sticky top-16 z-30 -mx-4 border-b border-border/60 bg-background/80 px-4 py-3 backdrop-blur-xl md:-mx-8 md:px-8">
+        <div className="h-8 w-24 animate-pulse rounded bg-muted" />
+      </div>
+      <div className="py-6">
+        <TitleGridSkeleton />
+      </div>
+    </>
+  );
+}
+
+// ── Page ─────────────────────────────────────────────────────────────────────
 
 export default async function HomePage({ searchParams }: PageProps) {
   const cookieStore = await cookies();
@@ -65,128 +232,35 @@ export default async function HomePage({ searchParams }: PageProps) {
   const isFiltered = !!(type ?? genreSlug);
 
   if (userId && !isFiltered) {
-    // ── Recommendation sections view ────────────────────────────────────────
-    const [sections, genreList] = await Promise.all([
-      buildHomepageSections(db, {
-        userId,
-        providerIds,
-        countryCode: DEFAULT_COUNTRY,
-        limit: PAGE_LIMIT,
-      }),
-      getActiveGenres(db, providerIds, DEFAULT_COUNTRY),
-    ]);
-
-    const hasAnySections = sections.some((s) => s.items.length > 0);
-
     return (
       <div>
         <PageHero authenticated />
         <div className="mx-auto max-w-7xl px-4 md:px-8">
-          <div className="sticky top-16 z-30 -mx-4 border-b border-border/60 bg-background/80 px-4 py-3 backdrop-blur-xl md:-mx-8 md:px-8">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-display text-2xl">For You</h2>
-              <Suspense fallback={null}>
-                <BrowseFilters genres={genreList} />
-              </Suspense>
-            </div>
-          </div>
-
-          {!hasAnySections ? (
-            <div className="py-8">
-              <EmptyState
-                heading="No recommendations yet"
-                body="Rate or save some titles to get personalized recommendations."
-                actionHref="/onboarding"
-                actionLabel="Change subscriptions"
-              />
-            </div>
-          ) : (
-            <div>
-              {sections.map((section) =>
-                section.items.length > 0 ? (
-                  <RecommendationSection
-                    key={section.id}
-                    id={section.id}
-                    title={section.title}
-                    explanation={section.explanation}
-                    items={section.items.map(serializeTitle)}
-                    providerSlugs={providerSlugsParam}
-                    country={DEFAULT_COUNTRY}
-                  />
-                ) : null,
-              )}
-            </div>
-          )}
+          <Suspense fallback={<ContentSkeleton />}>
+            <RecommendationsContent
+              userId={userId}
+              providerIds={providerIds}
+              providerSlugsParam={providerSlugsParam}
+            />
+          </Suspense>
         </div>
       </div>
     );
   }
 
-  // ── Browse / guest view ────────────────────────────────────────────────────
-  const [browseResult, genres] = await Promise.all([
-    browseEligibleTitles(db, {
-      providerIds,
-      countryCode: DEFAULT_COUNTRY,
-      type,
-      genreSlug,
-      limit: PAGE_LIMIT,
-      hiddenByUser: userId ?? undefined,
-    }),
-    getActiveGenres(db, providerIds, DEFAULT_COUNTRY),
-  ]);
-
-  const baseParams = new URLSearchParams({
-    providers: providerSlugsParam,
-    country: DEFAULT_COUNTRY,
-    limit: String(PAGE_LIMIT),
-  });
-  if (type) baseParams.set("type", type);
-  if (genreSlug) baseParams.set("genre", genreSlug);
-  const fetchUrl = `/api/titles?${baseParams.toString()}`;
-
-  const serializedItems: TitleCardData[] = browseResult.items.map(serializeTitle);
-
   return (
     <div>
       <PageHero />
       <div className="mx-auto max-w-7xl px-4 md:px-8">
-        <div className="sticky top-16 z-30 -mx-4 border-b border-border/60 bg-background/80 px-4 py-3 backdrop-blur-xl md:-mx-8 md:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-display text-2xl">
-              {type === "MOVIE" ? "Movies" : type === "SERIES" ? "Series" : "Browse"}
-            </h2>
-            <Suspense fallback={null}>
-              <BrowseFilters genres={genres} />
-            </Suspense>
-          </div>
-        </div>
-
-        {serializedItems.length === 0 ? (
-          <div className="py-8">
-            <EmptyState
-              heading="No titles found"
-              body={
-                genreSlug
-                  ? "No titles match the selected genre for your subscriptions. Try a different genre or remove the filter."
-                  : "No titles found for your selected subscriptions. Try adjusting your service selection."
-              }
-              actionHref="/onboarding"
-              actionLabel="Change subscriptions"
-            />
-          </div>
-        ) : (
-          <div className="py-6">
-            <Suspense fallback={<TitleGridSkeleton />}>
-              <TitleGrid
-                initialItems={serializedItems}
-                initialNextCursor={browseResult.nextCursor}
-                providerSlugs={providerSlugsParam}
-                country={DEFAULT_COUNTRY}
-                fetchUrl={fetchUrl}
-              />
-            </Suspense>
-          </div>
-        )}
+        <Suspense fallback={<ContentSkeleton />}>
+          <BrowseContent
+            providerIds={providerIds}
+            userId={userId}
+            type={type}
+            genreSlug={genreSlug}
+            providerSlugsParam={providerSlugsParam}
+          />
+        </Suspense>
       </div>
     </div>
   );

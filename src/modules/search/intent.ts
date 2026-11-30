@@ -15,7 +15,6 @@
  */
 
 import { createHash } from "crypto";
-import OpenAI from "openai";
 import { z } from "zod";
 import { and, eq, gt, sql } from "drizzle-orm";
 import type { Db } from "../../lib/db";
@@ -168,6 +167,7 @@ async function callLlmForIntent(query: string): Promise<SearchIntent | null> {
 
   checkLlmRateGuard();
 
+  const { default: OpenAI } = await import("openai");
   const client = new OpenAI({ apiKey });
 
   try {

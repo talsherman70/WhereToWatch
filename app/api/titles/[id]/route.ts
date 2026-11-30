@@ -75,7 +75,10 @@ export async function GET(
       })),
     };
 
-    return NextResponse.json(response);
+    // Title detail is not user-specific (eligibility is provider+country scoped) — safe for public cache.
+    return NextResponse.json(response, {
+      headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" },
+    });
   } catch (err) {
     console.error("[GET /api/titles/:id]", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
