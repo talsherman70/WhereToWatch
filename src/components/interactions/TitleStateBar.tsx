@@ -9,6 +9,9 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
+import { Eye, EyeOff, EyeOff as Hide } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 interface TitleStateBarProps {
   titleId: string;
@@ -30,18 +33,11 @@ export function TitleStateBar({
 
   if (!userId) {
     return (
-      <Link
-        href="/auth/sign-in"
-        className={[
-          "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-          "bg-gray-700 text-gray-300 hover:bg-gray-600 hover:text-gray-100",
-          "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500",
-        ].join(" ")}
-        aria-label="Sign in to track watched status"
-      >
-        <span aria-hidden="true">○</span>
-        Sign in to track
-      </Link>
+      <Button asChild size="lg" variant="outline">
+        <Link href="/auth/sign-in" aria-label="Sign in to track watched status">
+          <Eye className="h-4 w-4" aria-hidden="true" /> Sign in to track
+        </Link>
+      </Button>
     );
   }
 
@@ -75,45 +71,37 @@ export function TitleStateBar({
   const showHiddenToggle = watched || hidden;
 
   return (
-    <div className="flex items-center gap-2 flex-wrap">
-      <button
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="lg"
+        variant="outline"
         onClick={toggleWatched}
         disabled={isPending}
+        aria-pressed={watched}
         aria-label={watched ? "Mark as unwatched" : "Mark as watched"}
-        className={[
-          "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-          "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2",
-          watched
-            ? "bg-green-700 text-white hover:bg-green-800 focus-visible:outline-green-600"
-            : "bg-gray-700 text-gray-100 hover:bg-gray-600 focus-visible:outline-gray-500",
-          isPending ? "opacity-60 cursor-not-allowed" : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
+        className={cn(watched && "border-primary/50 bg-primary/10 text-primary hover:bg-primary/20")}
       >
-        <span aria-hidden="true">{watched ? "✓" : "○"}</span>
+        {watched ? (
+          <Eye className="h-4 w-4" aria-hidden="true" />
+        ) : (
+          <EyeOff className="h-4 w-4" aria-hidden="true" />
+        )}
         {watched ? "Watched" : "Mark Watched"}
-      </button>
+      </Button>
 
       {showHiddenToggle && (
-        <button
+        <Button
+          size="lg"
+          variant="outline"
           onClick={toggleHidden}
           disabled={isPending}
+          aria-pressed={hidden}
           aria-label={hidden ? "Show this title again" : "Hide this title from browse"}
-          className={[
-            "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition-colors",
-            "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2",
-            hidden
-              ? "bg-red-800 text-white hover:bg-red-900 focus-visible:outline-red-700"
-              : "bg-gray-700 text-gray-100 hover:bg-gray-600 focus-visible:outline-gray-500",
-            isPending ? "opacity-60 cursor-not-allowed" : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
+          className={cn(hidden && "border-destructive/50 bg-destructive/10 text-destructive hover:bg-destructive/20")}
         >
-          <span aria-hidden="true">{hidden ? "✗" : "—"}</span>
+          <Hide className="h-4 w-4" aria-hidden="true" />
           {hidden ? "Hidden" : "Hide"}
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -1,3 +1,150 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/*
+ * Tailwind v4 entry point.
+ * Config lives here (CSS-first) — no tailwind.config.js or separate PostCSS tailwind plugin.
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Design tokens: OKLCH color system, typography, radii, shadows.
+ * @theme inline maps CSS custom properties to Tailwind utility classes.
+ */
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-ai: var(--ai);
+  --color-provider-netflix: var(--provider-netflix);
+  --color-provider-prime: var(--provider-prime);
+  --color-provider-appletv: var(--provider-appletv);
+  --color-provider-hbomax: var(--provider-hbomax);
+  --font-display: var(--font-instrument-serif), ui-serif, Georgia, serif;
+  --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
+}
+
+:root,
+.dark {
+  color-scheme: dark;
+  --radius: 0.75rem;
+  --background: oklch(0.145 0.012 265);
+  --foreground: oklch(0.965 0.008 85);
+  --card: oklch(0.19 0.014 265);
+  --card-foreground: oklch(0.965 0.008 85);
+  --popover: oklch(0.2 0.014 265);
+  --popover-foreground: oklch(0.965 0.008 85);
+  --primary: oklch(0.82 0.145 76);
+  --primary-foreground: oklch(0.2 0.03 60);
+  --secondary: oklch(0.24 0.016 265);
+  --secondary-foreground: oklch(0.965 0.008 85);
+  --muted: oklch(0.22 0.014 265);
+  --muted-foreground: oklch(0.72 0.02 265);
+  --accent: oklch(0.27 0.02 265);
+  --accent-foreground: oklch(0.965 0.008 85);
+  --destructive: oklch(0.65 0.2 25);
+  --destructive-foreground: oklch(0.98 0 0);
+  --border: oklch(1 0 0 / 9%);
+  --input: oklch(1 0 0 / 13%);
+  --ring: oklch(0.82 0.145 76);
+  --ai: oklch(0.76 0.13 300);
+  --provider-netflix: oklch(0.6 0.22 27);
+  --provider-prime: oklch(0.7 0.13 228);
+  --provider-appletv: oklch(0.88 0.005 265);
+  --provider-hbomax: oklch(0.58 0.2 290);
+  --chart-1: oklch(0.82 0.145 76);
+  --chart-2: oklch(0.76 0.13 300);
+  --chart-3: oklch(0.7 0.13 228);
+  --chart-4: oklch(0.6 0.22 27);
+  --chart-5: oklch(0.7 0.15 150);
+  --sidebar: oklch(0.17 0.013 265);
+  --sidebar-foreground: oklch(0.965 0.008 85);
+  --sidebar-primary: oklch(0.82 0.145 76);
+  --sidebar-primary-foreground: oklch(0.2 0.03 60);
+  --sidebar-accent: oklch(0.24 0.016 265);
+  --sidebar-accent-foreground: oklch(0.965 0.008 85);
+  --sidebar-border: oklch(1 0 0 / 9%);
+  --sidebar-ring: oklch(0.82 0.145 76);
+  --gradient-ai: linear-gradient(120deg, var(--primary), var(--ai));
+  --gradient-fade-b: linear-gradient(to top, var(--background) 0%, color-mix(in oklab, var(--background) 70%, transparent) 40%, transparent 100%);
+  --gradient-fade-r: linear-gradient(to right, var(--background) 0%, color-mix(in oklab, var(--background) 60%, transparent) 45%, transparent 100%);
+  --shadow-poster: 0 18px 40px -18px oklch(0 0 0 / 80%);
+  --shadow-glow: 0 0 0 1px color-mix(in oklab, var(--primary) 40%, transparent), 0 12px 40px -12px color-mix(in oklab, var(--primary) 45%, transparent);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 40%, transparent);
+  }
+}
+
+@utility bg-gradient-ai { background-image: var(--gradient-ai); }
+@utility bg-fade-b { background-image: var(--gradient-fade-b); }
+@utility bg-fade-r { background-image: var(--gradient-fade-r); }
+@utility shadow-poster { box-shadow: var(--shadow-poster); }
+@utility shadow-glow { box-shadow: var(--shadow-glow); }
+@utility text-gradient-ai { background-image: var(--gradient-ai); background-clip: text; color: transparent; }
+@utility scrollbar-none { scrollbar-width: none; &::-webkit-scrollbar { display: none; } }
+@utility grain {
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: .06;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+}
+@keyframes fade-up { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@utility animate-fade-up { animation: fade-up .6s cubic-bezier(.2,.7,.2,1) both; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

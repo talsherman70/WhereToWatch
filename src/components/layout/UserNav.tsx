@@ -3,7 +3,7 @@
 /**
  * UserNav — auth-aware navigation fragment.
  *
- * Shows "Sign in" when unauthenticated, or "Account" + "Sign out" when
+ * Shows "Sign in" when unauthenticated, or avatar + "Sign out" when
  * the user has an active session. Uses the Supabase browser client so it
  * can subscribe to auth state changes (sign-in/sign-out in another tab).
  *
@@ -22,19 +22,22 @@ import { useProviders } from "../../context/providers-context";
 export function UserNav() {
   const { setSelectedSlugs } = useProviders();
   const [isSignedIn, setIsSignedIn] = useState(false);
+  const [userInitial, setUserInitial] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
     const supabase = createSupabaseBrowserClient();
 
-    // Initial session check
     supabase.auth.getSession().then(({ data }) => {
       setIsSignedIn(!!data.session);
+      const name = data.session?.user.user_metadata?.full_name as string | undefined;
+      if (name) setUserInitial(name[0]?.toUpperCase() ?? null);
     }).catch(() => { /* ignore */ });
 
-    // Subscribe to changes (another tab signs in/out)
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setIsSignedIn(!!session);
+      const name = session?.user.user_metadata?.full_name as string | undefined;
+      setUserInitial(name ? (name[0]?.toUpperCase() ?? null) : null);
     });
 
     return () => { subscription.unsubscribe(); };
@@ -44,12 +47,10 @@ export function UserNav() {
     if (signingOut) return;
     setSigningOut(true);
     try {
-      // Clear saved providers first so the next user on this device starts fresh.
       setSelectedSlugs([]);
       const supabase = createSupabaseBrowserClient();
       await supabase.auth.signOut();
     } finally {
-      // Hard redirect so the server clears session cookies.
       window.location.href = "/";
     }
   }
@@ -58,7 +59,7 @@ export function UserNav() {
     return (
       <Link
         href="/auth/sign-in"
-        className="rounded px-2 py-1 text-xs text-gray-400 hover:text-gray-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        className="rounded-full bg-foreground px-4 py-1.5 text-sm font-semibold text-background transition hover:bg-primary"
       >
         Sign in
       </Link>
@@ -66,21 +67,22 @@ export function UserNav() {
   }
 
   return (
-    <>
+    <div className="flex items-center gap-2">
       <Link
         href="/account"
-        className="rounded px-2 py-1 text-xs text-gray-400 hover:text-gray-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        className="grid h-9 w-9 place-items-center rounded-full bg-gradient-ai text-sm font-bold text-primary-foreground"
+        aria-label="Account"
       >
-        Account
+        {userInitial ?? "U"}
       </Link>
       <button
         type="button"
         onClick={() => void handleSignOut()}
         disabled={signingOut}
-        className="rounded px-2 py-1 text-xs text-gray-400 hover:text-gray-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-60"
+        className="hidden rounded-full px-3 py-1.5 text-xs font-medium text-muted-foreground transition hover:text-foreground disabled:opacity-60 md:block"
       >
         {signingOut ? "Signing out…" : "Sign out"}
       </button>
-    </>
+    </div>
   );
 }

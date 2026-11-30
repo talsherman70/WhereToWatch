@@ -1,13 +1,12 @@
 "use client";
 
 /**
- * RecommendationSection — renders a single homepage recommendation section.
- *
- * Displays a section heading, explanation text, and a grid of TitleCard items.
- * Shows an empty-state message when no items are available.
+ * RecommendationSection — renders a single homepage recommendation section
+ * as a horizontally-scrollable TitleRow.
  */
 
-import { TitleCard, type TitleCardData } from "../catalog/TitleCard";
+import { TitleRow } from "@/components/titles/TitleRow";
+import type { TitleCardData } from "@/components/catalog/TitleCard";
 
 interface RecommendationSectionProps {
   id: string;
@@ -25,29 +24,15 @@ export function RecommendationSection({
   providerSlugs,
   country = "IL",
 }: RecommendationSectionProps) {
-  return (
-    <section className="space-y-3">
-      <div className="space-y-0.5">
-        <h2 className="text-lg font-bold text-gray-100">{title}</h2>
-        {explanation && (
-          <p className="text-sm text-gray-400">{explanation}</p>
-        )}
-      </div>
+  if (items.length === 0) return null;
 
-      {items.length === 0 ? (
-        <p className="text-sm text-gray-500 py-4">Nothing to show here yet.</p>
-      ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-          {items.map((item) => (
-            <TitleCard
-              key={item.id}
-              title={item}
-              providerSlugs={providerSlugs}
-              country={country}
-            />
-          ))}
-        </div>
-      )}
-    </section>
+  return (
+    <TitleRow
+      heading={title}
+      subheading={explanation}
+      titles={items}
+      providerSlugs={providerSlugs}
+      country={country}
+    />
   );
 }

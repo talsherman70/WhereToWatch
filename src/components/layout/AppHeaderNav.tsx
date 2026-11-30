@@ -5,15 +5,25 @@
  *
  * Reads selectedSlugs from ProviderContext so it re-renders reactively
  * when the user completes onboarding (router.push from ProviderSelector
- * does not re-execute the shared RootLayout, so AppHeader's server-rendered
- * selectedSlugs prop would stay stale — this client component avoids that).
+ * does not re-execute the shared RootLayout, so a server-prop approach
+ * would leave the nav stale — this client component avoids that).
  */
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Bookmark, Compass, Search } from "lucide-react";
 import { Suspense } from "react";
+import { cn } from "@/lib/utils";
 import { SearchBar } from "./SearchBar";
 import { UserNav } from "./UserNav";
 import { useProviders } from "../../context/providers-context";
+
+const PROVIDER_COLORS: Record<string, string> = {
+  netflix: "bg-provider-netflix",
+  prime: "bg-provider-prime",
+  apple: "bg-provider-appletv",
+  hbo: "bg-provider-hbomax",
+};
 
 const PROVIDER_ABBR: Record<string, string> = {
   netflix: "N",
@@ -22,12 +32,11 @@ const PROVIDER_ABBR: Record<string, string> = {
   hbo: "M",
 };
 
-const PROVIDER_COLORS: Record<string, string> = {
-  netflix: "bg-red-700",
-  prime: "bg-cyan-700",
-  apple: "bg-blue-700",
-  hbo: "bg-purple-700",
-};
+const NAV = [
+  { href: "/", label: "Discover", icon: Compass, exact: true },
+  { href: "/search", label: "Search", icon: Search, exact: false },
+  { href: "/watchlist", label: "Watchlist", icon: Bookmark, exact: false },
+] as const;
 
 interface Props {
   country: string;
@@ -35,42 +44,70 @@ interface Props {
 
 export function AppHeaderNav({ country }: Props) {
   const { selectedSlugs } = useProviders();
+  const pathname = usePathname();
   const providerSlugsParam = selectedSlugs.join(",");
 
   return (
     <>
+      {/* Desktop nav links */}
+      <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
+        {NAV.map((n) => {
+          const active = n.exact ? pathname === n.href : pathname.startsWith(n.href);
+          return (
+            <Link
+              key={n.href}
+              href={n.href}
+              className={cn(
+                "rounded-full px-3 py-1.5 text-sm font-medium transition hover:text-foreground",
+                active
+                  ? "bg-secondary text-foreground"
+                  : "text-muted-foreground",
+              )}
+              aria-current={active ? "page" : undefined}
+            >
+              {n.label}
+            </Link>
+          );
+        })}
+      </nav>
+
+      {/* Search bar (shown when providers selected) */}
       {selectedSlugs.length > 0 && (
         <div className="flex-1">
-          <Suspense fallback={<div className="h-9 rounded-lg bg-gray-800 animate-pulse" />}>
+          <Suspense fallback={<div className="h-9 animate-pulse rounded-lg bg-secondary" />}>
             <SearchBar providerSlugs={providerSlugsParam} country={country} />
           </Suspense>
         </div>
       )}
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+
+      {/* Right side: provider pills + user nav */}
+      <div className="ml-auto flex shrink-0 items-center gap-3">
         {selectedSlugs.length > 0 ? (
-          <>
-            <div className="hidden items-center gap-1 sm:flex" aria-label="Selected services">
+          <Link
+            href="/onboarding"
+            className="flex items-center gap-2 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+            aria-label="Edit services"
+          >
+            <span className="flex items-center gap-0.5">
               {selectedSlugs.map((slug) => (
                 <span
                   key={slug}
-                  className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-white ${PROVIDER_COLORS[slug] ?? "bg-gray-600"}`}
+                  className={cn(
+                    "flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold text-white",
+                    PROVIDER_COLORS[slug] ?? "bg-secondary",
+                  )}
                   title={slug}
                 >
                   {PROVIDER_ABBR[slug] ?? slug[0]?.toUpperCase()}
                 </span>
               ))}
-            </div>
-            <Link
-              href="/onboarding"
-              className="rounded px-2 py-1 text-xs text-gray-400 hover:text-gray-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-            >
-              Edit
-            </Link>
-          </>
+            </span>
+            <span>{selectedSlugs.length} services</span>
+          </Link>
         ) : (
           <Link
             href="/onboarding"
-            className="rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-500"
+            className="rounded-full bg-foreground px-4 py-1.5 text-sm font-semibold text-background transition hover:bg-primary"
           >
             Get started
           </Link>

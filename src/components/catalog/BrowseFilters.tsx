@@ -7,6 +7,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
+import { cn } from "@/lib/utils";
 
 export interface GenreOption {
   id: string;
@@ -30,7 +31,6 @@ export function BrowseFilters({ genres }: Props) {
       const params = new URLSearchParams(searchParams.toString());
       if (value) params.set(key, value);
       else params.delete(key);
-      // Reset cursor when filters change
       params.delete("cursor");
       router.push(`?${params.toString()}`);
     },
@@ -45,19 +45,18 @@ export function BrowseFilters({ genres }: Props) {
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      {/* Type filter */}
-      <div className="flex overflow-hidden rounded-lg border border-gray-700">
+      <div className="flex overflow-hidden rounded-full border border-border">
         {typeButtons.map(({ label, value }) => (
           <button
             key={value}
             type="button"
             onClick={() => updateParam("type", value)}
-            className={[
+            className={cn(
               "px-3 py-1.5 text-sm font-medium transition-colors",
               currentType === value
-                ? "bg-blue-600 text-white"
-                : "bg-gray-900 text-gray-400 hover:bg-gray-800 hover:text-gray-200",
-            ].join(" ")}
+                ? "bg-primary text-primary-foreground"
+                : "bg-background text-muted-foreground hover:bg-secondary hover:text-foreground",
+            )}
             aria-pressed={currentType === value}
           >
             {label}
@@ -65,12 +64,11 @@ export function BrowseFilters({ genres }: Props) {
         ))}
       </div>
 
-      {/* Genre filter */}
       {genres.length > 0 && (
         <select
           value={currentGenre}
           onChange={(e) => updateParam("genre", e.target.value)}
-          className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-1.5 text-sm text-gray-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="h-9 rounded-full border border-border bg-background px-3 text-sm text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label="Filter by genre"
         >
           <option value="">All genres</option>

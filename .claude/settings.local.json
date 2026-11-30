@@ -2,6 +2,9 @@
   "permissions": {
     "allow": [
       "Bash(node -e \":*)"
+    ],
+    "additionalDirectories": [
+      "C:\\Users\\talsh\\OneDrive\\Documents\\Desktop\\WhereToWatch\\WhereToWatch-UI"
     ]
   }
 }
