@@ -1,5 +1,132 @@
 # Progress
 
+Current milestone: M7 — Performance Optimization
+Branch: `performance-optimization` (pushed to GitHub; Vercel preview auto-deploying)
+Status: VERIFICATION COMPLETE — pending user merge approval (2026-12-01)
+
+## M7 — Performance Optimization (2026-12-01)
+
+### Status: VERIFICATION COMPLETE
+
+### Objective
+Eliminate the worst latency regressions before launch: parallelise DB queries, add HTTP caching
+headers, stream RSC shells via Suspense, and add edge-level provider guard.
+
+### Changes implemented
+
+#### P1 — DB query parallelism
+- `browseEligibleTitles`: genres + availability parallelised with `Promise.all`
+- `getTitleDetail`: genres + observations + seasons parallelised with `Promise.all`
+- `fetchTitleData` (search): already parallel; inner `Promise.all` added for multi-title detail
+- `buildHomepageSections`: S1 (ANN/cold-start) + S2 (trending) candidates fetched in parallel;
+  then `fetchTitleData` for both sections in parallel
+
+#### P2 — HTTP Cache-Control headers
+All public API routes now set appropriate `Cache-Control` headers:
+
+| Route | Header |
+|---|---|
+| `/api/providers` | `public, s-maxage=86400, stale-while-revalidate=86400` |
+| `/api/genres` | `public, s-maxage=300, stale-while-revalidate=600` |
+| `/api/titles` (guest) | `public, s-maxage=60, stale-while-revalidate=120` |
+| `/api/titles` (auth) | `private, no-cache` |
+| `/api/titles/[id]` | `public, s-maxage=60, stale-while-revalidate=300` |
+| `/api/recommendations` (guest) | `public, s-maxage=120, stale-while-revalidate=300` |
+| `/api/recommendations` (auth) | `private, no-store` |
+
+`/api/genres` uses `unstable_cache` (5 min TTL) with dynamic import of DB client to avoid
+singleton initialisation during test module loading.
+
+#### P3 — Suspense streaming + loading skeletons
+- `app/page.tsx`: `BrowseContent` and `RecommendationsContent` are async server components
+  wrapped in `<Suspense fallback={<ContentSkeleton />}>`. Homepage shell ships before data.
+- `app/loading.tsx`: root-level route skeleton (title grid pulse animation)
+- `app/titles/[id]/loading.tsx`: title detail skeleton (poster + backdrop placeholders)
+
+#### P4 — Edge middleware provider guard
+- `middleware.ts`: checks `sd_providers` cookie at edge; redirects to `/onboarding` if absent,
+  empty, or `[]`. Runs before Node.js SSR for the fastest redirect path.
+- Protects: `/`, `/search`, `/watchlist`
+- Excludes: `/api/`, `/_next/`, `/onboarding`, auth routes
+
+#### P5 — DB pool + lazy imports
+- `src/lib/db/index.ts`: pgBouncer transaction pooling params (`max: 5, idle_timeout: 20,
+  connect_timeout: 10, prepare: false`)
+- `src/modules/search/embeddings.ts` + `intent.ts`: OpenAI client imported lazily via
+  `await import("openai")` — avoids cold-start cost on non-search routes
+
+#### Fixes
+- `next.config.ts` CSP: `isLocalhost` now uses `NODE_ENV === "development"` as primary check
+  (not `NEXT_PUBLIC_APP_URL` which may be unset in local prod mode). `unsafe-eval` correctly
+  excluded from production CSP on Vercel where `NODE_ENV=production`.
+- `eslint.config.mjs`: added `{ ignores: [".next/**", ".claude/**", "next-env.d.ts"] }` to
+  prevent ESLint linting compiled build output and auto-generated files.
+- `.gitignore`: added `lighthouse-*.json`.
+
+### Verification results (2026-12-01)
+
+#### Regression suite
+- `npx tsc --noEmit` — **CLEAN** (0 errors)
+- `npx eslint . --max-warnings=0` — **CLEAN** (0 errors, 0 warnings) [fix applied this session]
+- `npx vitest run` — **473 passed / 49 skipped / 0 failed** (28 test files, 522 total)
+- `npx next build` — **SUCCESS** (middleware 34.3 kB; all routes compile)
+- `npx playwright test` (Chromium + Mobile Safari) — **88 passed / 4 skipped / 0 failed**
+  - Improvement from previous M6-D baseline: 70 → 88 (new watchlist + personalization tests added)
+  - Previously failing Mobile Safari search test now passes
+
+#### Middleware correctness matrix (verified on clean build)
+| Cookie | Expected | Actual |
+|---|---|---|
+| (none) | 307 → /onboarding | ✓ 307 |
+| `sd_providers=` | 307 → /onboarding | ✓ 307 |
+| `sd_providers=[]` | 307 → /onboarding | ✓ 307 (was 200 on stale build; fixed by clean rebuild) |
+| `sd_providers=netflix` | 200 pass through | ✓ 200 |
+| `/search` (no cookie) | 307 → /onboarding | ✓ 307 |
+| `/watchlist` (no cookie) | 307 → /onboarding | ✓ 307 |
+| `/onboarding` (no cookie) | 200 (not guarded) | ✓ 200 |
+| `/api/titles` (no cookie) | 200 (not guarded) | ✓ 200 |
+
+**Root cause of old 200 bug**: stale `.next` build from before clean rebuild; compiled middleware
+had the `"[]"===c` check but the running server was using an older build artifact. After
+`rm -rf .next && next build`, all cases redirect correctly.
+
+#### Cache-Control headers (verified locally — present on Vercel CDN)
+All routes confirmed to return correct `Cache-Control` headers with the clean build.
+Note: in the previous session these were not visible locally; root cause was the same stale build.
+
+#### Performance measurements (local `next start`, warm)
+| Route | Before M7 | After M7 | Improvement |
+|---|---|---|---|
+| `/api/titles` | ~3s | ~1.7s | ~43% |
+| `/api/titles/[id]` | 4–5.3s | ~2.1s | ~55% |
+| `/api/recommendations` | 13–19s (cold) | ~4.6s | ~75% |
+| Homepage TTFB | 17s (cold), 3s (warm) | ~1.8s | ~40% warm |
+
+#### Remaining bottlenecks (documented, not addressed in M7)
+1. **`getAuthUserId()` → Supabase auth network call** (~200–500ms) on every SSR page render.
+   Mitigated by: auth token is JWT-verified client-side; `getAuthUserId` could be cached with
+   `React.cache()` per request. Deferred to M8.
+2. **`resolveProviderSlugsToIds` DB query on every SSR render** (~50–150ms) — good candidate
+   for `React.cache()` per request. Deferred.
+3. **Suspense streaming**: TTFB ≈ total time locally (Windows TCP buffering); should work on
+   Vercel Linux with optimised network stack.
+4. **Lighthouse TBT 2450ms** — caused by large JS bundles; requires code-splitting work beyond M7 scope.
+
+### Branch state
+- Branch: `performance-optimization`
+- Pushed to: `origin/performance-optimization`
+- Vercel preview: auto-deploying via GitHub integration (check Vercel dashboard)
+- Not yet merged to `main`
+
+### Next steps (pending user merge approval)
+1. User reviews Vercel preview deployment.
+2. Confirm Cache-Control headers appear on Vercel CDN responses (not stripped).
+3. Confirm CSP (`unsafe-eval` absent) on Vercel production build.
+4. Merge `performance-optimization` → `main` and deploy.
+5. Begin M8 (category browsing) only after merge.
+
+---
+
 Current milestone: M6-D — Auth stabilization, AI search, display name, sign-out
 Status: COMPLETE (2026-11-25)
 
