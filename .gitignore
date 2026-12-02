@@ -35,3 +35,4 @@ next-env.d.ts
 .claude/worktrees/
 supabase/snippets/
 lighthouse-*.json
+frankfurt-sdk-verify.mjs
