@@ -75,5 +75,14 @@ export async function GET(request: Request): Promise<NextResponse> {
     items: serializeItems(section.items),
   }));
 
-  return NextResponse.json({ sections: serializedSections });
+  // Guest sections are not personalized — safe to cache publicly.
+  // Auth'd sections are user-specific — must not be shared.
+  const cacheHeader = userId
+    ? "private, no-store"
+    : "public, s-maxage=120, stale-while-revalidate=300";
+
+  return NextResponse.json(
+    { sections: serializedSections },
+    { headers: { "Cache-Control": cacheHeader } },
+  );
 }

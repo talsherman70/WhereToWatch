@@ -10,7 +10,6 @@
  */
 
 import { createHash } from "crypto";
-import OpenAI from "openai";
 
 export const EMBEDDING_MODEL = "text-embedding-3-small" as const;
 export const EMBEDDING_DIMENSIONS = 512;
@@ -44,12 +43,15 @@ function requireTermsAccepted(): void {
   }
 }
 
-function getOpenAIClient(): OpenAI {
+async function getOpenAIClient() {
   requireTermsAccepted();
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     throw new Error("OPENAI_API_KEY environment variable is not set.");
   }
+  // Lazy import — avoids loading the OpenAI SDK during module initialisation
+  // so non-search routes incur zero cold-start cost from this package.
+  const { default: OpenAI } = await import("openai");
   return new OpenAI({ apiKey });
 }
 
@@ -147,7 +149,7 @@ export async function generateEmbeddingBatch(texts: string[]): Promise<number[][
     );
   }
 
-  const client = getOpenAIClient();
+  const client = await getOpenAIClient();
   const response = await client.embeddings.create({
     model: EMBEDDING_MODEL,
     input: texts,

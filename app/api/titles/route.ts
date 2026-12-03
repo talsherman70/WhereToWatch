@@ -69,11 +69,16 @@ export async function GET(req: NextRequest) {
       })),
     }));
 
-    return NextResponse.json({
-      items,
-      nextCursor: result.nextCursor,
-      hasMore: result.hasMore,
-    });
+    // Guest browse results are not personalized — safe to cache publicly.
+    // Auth'd results filter hidden titles per user — must not be shared.
+    const cacheHeader = userId
+      ? "private, no-cache"
+      : "public, s-maxage=60, stale-while-revalidate=120";
+
+    return NextResponse.json(
+      { items, nextCursor: result.nextCursor, hasMore: result.hasMore },
+      { headers: { "Cache-Control": cacheHeader } },
+    );
   } catch (err) {
     console.error("[GET /api/titles]", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

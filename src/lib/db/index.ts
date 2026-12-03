@@ -7,7 +7,12 @@ function createDb() {
   if (!url) {
     throw new Error("DATABASE_URL environment variable is not set");
   }
-  const client = postgres(url, { prepare: false }); // prepare:false required for Supabase pooler
+  const client = postgres(url, {
+    prepare: false, // required for Supabase pgBouncer transaction pooling
+    max: 5,
+    idle_timeout: 20,
+    connect_timeout: 10,
+  });
   return drizzle(client, { schema });
 }
 

@@ -1,5 +1,6 @@
 {
   "framework": "nextjs",
+  "regions": ["fra1"],
   "functions": {
     "app/api/**": {
       "maxDuration": 30

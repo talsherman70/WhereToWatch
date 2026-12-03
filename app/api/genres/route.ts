@@ -15,7 +15,7 @@ import {
   parseProviderSlugs,
   resolveProviders,
 } from "../../../src/lib/api-helpers";
-import { getActiveGenres } from "../../../src/modules/catalog/browse";
+import { getActiveGenresCached } from "../../../src/modules/catalog/browse";
 
 export async function GET(req: NextRequest) {
   try {
@@ -28,8 +28,11 @@ export async function GET(req: NextRequest) {
     if (resolved instanceof NextResponse) return resolved;
     const { providerIds } = resolved;
 
-    const genres = await getActiveGenres(db, providerIds, country);
-    return NextResponse.json({ genres });
+    // Uses Next.js data cache (5 min TTL) — avoids expensive DISTINCT+EXISTS query on repeat calls
+    const genres = await getActiveGenresCached([...providerIds].sort(), country);
+    return NextResponse.json({ genres }, {
+      headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600" },
+    });
   } catch (err) {
     console.error("[GET /api/genres]", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });

@@ -4,7 +4,12 @@ import type { NextConfig } from "next";
 // HSTS is omitted on localhost (detected via NEXT_PUBLIC_APP_URL) to avoid
 // accidentally locking the browser to HTTPS on a non-TLS dev server.
 function buildSecurityHeaders(): { key: string; value: string }[] {
-  const isLocalhost = process.env.NEXT_PUBLIC_APP_URL?.includes("localhost") ?? true;
+  // Prefer NODE_ENV as the primary signal — it is always set by Next.js.
+  // The NEXT_PUBLIC_APP_URL check is a fallback for environments where NODE_ENV
+  // may be production but the app runs locally (e.g. `next start` in CI).
+  const isLocalhost =
+    process.env.NODE_ENV === "development" ||
+    (process.env.NEXT_PUBLIC_APP_URL?.includes("localhost") ?? false);
 
   const headers: { key: string; value: string }[] = [
     // Prevent the page from being embedded in iframes (clickjacking)
